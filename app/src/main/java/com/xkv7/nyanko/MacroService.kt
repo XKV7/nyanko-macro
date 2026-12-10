@@ -484,6 +484,24 @@ class MacroService : Service() {
         val timeout = prefs.battleTimeout * 1000L
         val tapEmpty = prefs.tapEmpty
 
+        // ── 진행 모드: 가운데 스테이지에 CLEAR! 있으면 다음 스테이지로 ──
+        val progress = prefs.progressMode
+        val maxTries = prefs.maxTries.coerceAtLeast(1)
+        val clearFile = java.io.File(filesDir, "clear.png")
+        if (progress && !clearFile.exists()) {
+            assets.open("clear.png").use { input -> clearFile.outputStream().use { input.copyTo(it) } }
+        }
+        var stageTries = 0      // 지금 (안 깬) 스테이지에 전투개시 누른 횟수
+        var moveTries = 0       // 다음 스테이지로 넘기려고 시도한 횟수
+        var newClears = 0       // 진행 모드로 새로 깬 스테이지 수
+        // 기준 화면 1920x1200 좌표 → 지금 화면 좌표
+        fun rx(x: Int) = x * cap.width / 1920f
+        fun ry(y: Int) = y * cap.height / 1200f
+        fun centerCleared(): Boolean {
+            val r = Rect(rx(719).toInt(), ry(116).toInt(), rx(827).toInt(), ry(149).toInt())
+            return matcher.find(cap, clearFile, r, 0.7, tplScale = cap.height / 1200.0, roiOnly = true) != null
+        }
+
         // ── AI: 학습 데이터 자동 수집 + 화면 분류 표시 ──
         val collect = prefs.collectData
         val firstBattle = steps.indexOfFirst { it.battle }
@@ -581,6 +599,27 @@ class MacroService : Service() {
             if (found >= 0 && hit != null) {
                 if (found == 0 && repeat > 0 && done >= repeat) {
                     status("✅ ${done}회 끝"); return
+                }
+                if (found == 0 && progress) {
+                    if (centerCleared()) {
+                        if (stageTries > 0) newClears++
+                        stageTries = 0
+                        moveTries++
+                        if (moveTries > 4) {
+                            status("🏁 다음 스테이지 없음\n(새로 ${newClears}개 깸)"); return
+                        }
+                        // 1~2번째: 오른쪽 스테이지 카드, 3~4번째: 파란 화살표
+                        if (moveTries <= 2) tap(rx(1425), ry(185)) else tap(rx(1780), ry(200))
+                        status("➡ 다음 스테이지\n(새로 ${newClears}개 깸)")
+                        lastAct = now
+                        delay(1500)
+                        continue
+                    }
+                    moveTries = 0
+                    if (stageTries >= maxTries) {
+                        status("❌ ${maxTries}번 실패\n여기서 막힘"); return
+                    }
+                    stageTries++
                 }
                 keep(labelOf(found))
                 val s = steps[found]

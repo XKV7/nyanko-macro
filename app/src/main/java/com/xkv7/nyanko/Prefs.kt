@@ -44,4 +44,15 @@ class Prefs(ctx: Context) {
     var collectData: Boolean
         get() = sp.getBoolean("collectData", true)
         set(v) = sp.edit().putBoolean("collectData", v).apply()
+
+    // ── 진행 모드 ──
+    /** 클리어하면 다음 스테이지로 자동 이동 */
+    var progressMode: Boolean
+        get() = sp.getBoolean("progressMode", false)
+        set(v) = sp.edit().putBoolean("progressMode", v).apply()
+
+    /** 같은 스테이지 최대 도전 횟수 (넘으면 정지) */
+    var maxTries: Int
+        get() = sp.getInt("maxTries", 3)
+        set(v) = sp.edit().putInt("maxTries", v).apply()
 }

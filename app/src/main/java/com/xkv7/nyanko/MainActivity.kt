@@ -40,6 +40,8 @@ class MainActivity : Activity() {
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
     private lateinit var cbEmpty: CheckBox
+    private lateinit var cbProgress: CheckBox
+    private lateinit var etTries: EditText
     private lateinit var tvUpdate: TextView
     private lateinit var cbAttend: CheckBox
     private lateinit var etAttendTime: EditText
@@ -146,6 +148,13 @@ class MainActivity : Activity() {
         etThr = field(root, "인식 정확도 (0.6~0.95)", prefs.threshold.toString(), true)
         etTimeout = field(root, "전투 제한 시간 (초)", prefs.battleTimeout.toString(), false)
         cbEmpty = check(root, "결과창에서 막히면 화면 가운데 탭", prefs.tapEmpty)
+        cbProgress = check(root, "🚀 진행 모드: 깬 스테이지면 다음 스테이지로 자동 이동", prefs.progressMode)
+        etTries = field(root, "같은 스테이지 최대 도전 (회)", prefs.maxTries.toString(), false)
+        root.addView(small(
+            "진행 모드: 스테이지 선택 화면에서 가운데 스테이지에 CLEAR! 가 붙어 있으면 오른쪽 다음 스테이지로 넘기고, " +
+            "안 깬 스테이지면 전투개시. 같은 스테이지에서 정한 횟수만큼 못 깨면 멈춰 (편성을 바꿔줘야 하는 곳).\n" +
+            "※ 녹화할 때 첫 단계가 '전투개시!!' 버튼이어야 해."
+        ))
 
         root.addView(btn("녹화 지우기") {
             RecStore.clear(this)
@@ -311,6 +320,8 @@ class MainActivity : Activity() {
         prefs.threshold = (etThr.text.toString().toFloatOrNull() ?: 0.78f).coerceIn(0.5f, 0.99f)
         prefs.battleTimeout = (etTimeout.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
         prefs.tapEmpty = cbEmpty.isChecked
+        prefs.progressMode = cbProgress.isChecked
+        prefs.maxTries = (etTries.text.toString().toIntOrNull() ?: 3).coerceIn(1, 99)
         prefs.collectData = cbCollect.isChecked
         val t = etAttendTime.text.toString().trim().split(":", ".", " ").mapNotNull { it.toIntOrNull() }
         if (t.isNotEmpty()) {

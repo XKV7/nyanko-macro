@@ -21,7 +21,6 @@ class Matcher {
     data class Hit(val x: Float, val y: Float, val score: Double)
 
     private val cache = HashMap<String, Mat>()
-    private var cacheScale = -1.0
     private val result by lazy { Mat() }
 
     fun release() {
@@ -30,11 +29,8 @@ class Matcher {
     }
 
     private fun template(file: File, scale: Double): Mat? {
-        if (scale != cacheScale) {
-            release()
-            cacheScale = scale
-        }
-        cache[file.path]?.let { return it }
+        val key = file.path + "@" + scale
+        cache[key]?.let { return it }
         if (!file.exists()) return null
         val bmp = BitmapFactory.decodeFile(file.path) ?: return null
         val rgba = Mat()
@@ -49,15 +45,22 @@ class Matcher {
             0.0, 0.0, Imgproc.INTER_AREA
         )
         gray.release()
-        cache[file.path] = small
+        cache[key] = small
         return small
     }
 
-    fun find(cap: Capture, file: File, rect: Rect?, threshold: Double): Hit? {
+    /**
+     * @param tplScale 템플릿을 찍은 화면과 지금 화면의 배율 차이 (내장 이미지용)
+     * @param roiOnly true면 rect 주변만 검색 (전체 검색 안 함)
+     */
+    fun find(
+        cap: Capture, file: File, rect: Rect?, threshold: Double,
+        tplScale: Double = 1.0, roiOnly: Boolean = false,
+    ): Hit? {
         val img = cap.gray
         if (img.empty()) return null
         val s = cap.scale
-        val t = template(file, s) ?: return null
+        val t = template(file, s * tplScale) ?: return null
         if (t.cols() > img.cols() || t.rows() > img.rows()) return null
 
         if (rect != null) {
@@ -73,6 +76,7 @@ class Matcher {
                 if (hit.score >= threshold) return hit
             }
         }
+        if (roiOnly) return null
         val hit = match(img, t, 0, 0, s)
         return if (hit.score >= threshold) hit else null
     }
