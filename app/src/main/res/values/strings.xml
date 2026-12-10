@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">냥코 매크로</string>
+    <string name="acc_label">냥코 매크로 (자동 탭)</string>
+    <string name="acc_desc">매크로가 화면을 대신 탭하기 위해 필요해요. 화면 내용은 수집하지 않아요.</string>
+</resources>
