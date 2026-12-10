@@ -22,7 +22,7 @@ class Matcher(private val ctx: Context, private val prefs: Prefs) {
 
     private val cache = HashMap<String, Mat>()
     private var cacheScale = -1.0
-    private val result = Mat()
+    private val result by lazy { Mat() }
 
     fun file(key: String) = File(ctx.filesDir, "tpl/$key.png")
     fun has(key: String) = file(key).exists()

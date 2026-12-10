@@ -72,6 +72,7 @@ class MacroService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         OpenCVLoader.initLocal()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)

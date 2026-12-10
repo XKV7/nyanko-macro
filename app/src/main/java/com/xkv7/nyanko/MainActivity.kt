@@ -23,6 +23,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.opencv.android.OpenCVLoader
+import java.io.File
 
 class MainActivity : Activity() {
 
@@ -44,6 +46,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
+        try { OpenCVLoader.initLocal() } catch (_: Throwable) {}
         prefs = Prefs(this)
 
         val root = LinearLayout(this).apply {
@@ -71,6 +75,17 @@ class MainActivity : Activity() {
             setOnClickListener { start() }
         })
         tvReg = small("").also { root.addView(it) }
+        CrashLog.read(this)?.let { log ->
+            root.addView(TextView(this).apply {
+                text = "⚠ 지난번에 오류로 꺼졌어 (길게 눌러 복사 가능, 이 화면을 캡처해서 보내줘)\n\n$log"
+                textSize = 11f
+                setTextIsSelectable(true)
+                setTextColor(Color.rgb(183, 28, 28))
+                setBackgroundColor(Color.rgb(255, 235, 238))
+                setPadding(px(10), px(10), px(10), px(10))
+            })
+            root.addView(btn("오류 기록 지우기") { CrashLog.clear(this); recreate() })
+        }
 
         // 1. 권한
         root.addView(header("1. 권한 (처음 한 번)"))
@@ -149,8 +164,9 @@ class MainActivity : Activity() {
         val acc = accOn()
         val ovl = Settings.canDrawOverlays(this)
         tvPerm.text = "${if (acc) "✅" else "❌"} 접근성     ${if (ovl) "✅" else "❌"} 다른 앱 위에 표시"
-        val m = Matcher(this, prefs)
-        val tpl = TEMPLATES.joinToString("  ") { (k, l) -> (if (m.has(k)) "✅" else "▫️") + l }
+        val tpl = TEMPLATES.joinToString("  ") { (k, l) ->
+            (if (File(filesDir, "tpl/$k.png").exists()) "✅" else "▫️") + l
+        }
         val pts = POINTS.joinToString("  ") { (k, l) -> (if (prefs.point(k) != null) "✅" else "▫️") + l }
         tvReg.text = "이미지: $tpl\n좌표: $pts" + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
     }
