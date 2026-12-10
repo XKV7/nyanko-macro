@@ -388,8 +388,9 @@ class MainActivity : Activity() {
                 val apk = Updater.download(this@MainActivity, r.url) { pct ->
                     tvUpdate.text = "⬇ 새 버전 #${r.build} 받는 중… $pct%"
                 }
-                tvUpdate.text = "📦 설치 중… (확인 창이 뜨면 '업데이트')"
+                tvUpdate.text = "📦 설치 화면에서 '업데이트'를 눌러줘 (안 뜨면 여기를 눌러 다시)"
                 Updater.install(this@MainActivity, apk)
+                updating = false
             } catch (e: Exception) {
                 tvUpdate.text = "업데이트 실패 (눌러서 다시 시도): ${e.message?.take(60)}"
                 updating = false

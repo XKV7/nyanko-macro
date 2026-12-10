@@ -38,5 +38,6 @@ android {
 
 dependencies {
     implementation("org.opencv:opencv:4.10.0")
+    implementation("androidx.core:core:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
