@@ -61,4 +61,13 @@ class Prefs(ctx: Context) {
     var learnMode: Boolean
         get() = sp.getBoolean("learnMode", false)
         set(v) = sp.edit().putBoolean("learnMode", v).apply()
+
+    // ── 자동 모드 (녹화 없이) ──
+    var autoMode: Boolean
+        get() = sp.getBoolean("autoMode", true)
+        set(v) = sp.edit().putBoolean("autoMode", v).apply()
+
+    var stopOnLoseAuto: Boolean
+        get() = sp.getBoolean("stopOnLoseAuto", false)
+        set(v) = sp.edit().putBoolean("stopOnLoseAuto", v).apply()
 }

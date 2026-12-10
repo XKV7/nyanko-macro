@@ -248,7 +248,7 @@ class MacroService : Service() {
         root.addView(icon("⚙") { openApp() })
         root.addView(icon("✕") { stopAll() })
         statusView = TextView(this).apply {
-            text = if (RecStore.load(this@MacroService).isEmpty()) "⏺로\n녹화부터" else "준비됨"
+            text = "준비됨"
             textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -448,14 +448,24 @@ class MacroService : Service() {
         if (TapService.instance == null) {
             toast("접근성 권한(냥코 매크로)을 켜줘"); return
         }
-        if (RecStore.load(this).isEmpty()) {
-            toast("⏺로 한 판 녹화부터 해줘"); return
+        val auto = prefs.autoMode
+        if (!auto && RecStore.load(this).isEmpty()) {
+            toast("⏺로 한 판 녹화부터 해줘 (또는 ⚙에서 자동 모드 켜기)"); return
         }
         runView?.text = "⏸"
         job = scope.launch(Dispatchers.Default) {
             val matcher = Matcher()
             try {
-                engine(matcher)
+                val cap = capture
+                val tapper = TapService.instance
+                if (auto && cap != null && tapper != null) {
+                    AutoEngine(
+                        this@MacroService, cap, tapper, matcher, prefs,
+                        { status(it) }, { aiStatus(it) }
+                    ).run()
+                } else {
+                    engine(matcher)
+                }
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { status("정지됨") }
             } catch (e: Exception) {

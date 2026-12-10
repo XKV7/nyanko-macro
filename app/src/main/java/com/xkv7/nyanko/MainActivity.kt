@@ -40,6 +40,8 @@ class MainActivity : Activity() {
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
     private lateinit var cbEmpty: CheckBox
+    private lateinit var cbAuto: CheckBox
+    private lateinit var cbLoseStop: CheckBox
     private lateinit var cbProgress: CheckBox
     private lateinit var etTries: EditText
     private lateinit var tvUpdate: TextView
@@ -121,22 +123,18 @@ class MainActivity : Activity() {
         // 2. 사용법
         root.addView(header("2. 사용법"))
         root.addView(small(
-            "① 위의 ▶ 매크로 시작 → 화면 녹화 '전체 화면' 허용 → 냥코에서 반복할 스테이지 화면으로\n" +
-            "② 떠있는 패널의 ⏺ → 평소처럼 한 판 플레이\n" +
-            "     1. 스테이지 → 공격 개시\n" +
-            "     2. 전투가 시작되면 위쪽 [⚔ 전투 시작]\n" +
-            "     3. 전투 중엔 평소처럼 슬롯·일꾼·대포 누르기 (누른 곳을 기억해서 연타)\n" +
-            "     4. 이기면 [⚔ 전투 끝] → 결과창 버튼들 누르기\n" +
-            "     5. 스테이지 화면으로 돌아오면 [■ 저장]\n" +
-            "③ ▶ = 반복 시작 / ⏸ = 정지 / ⚙ = 이 화면 / ✕ = 종료\n" +
-            "④ 출석 자동 받기·AI 화면 인식은 아래 4번·5번에서 설정\n\n" +
-            "• 녹화는 저장돼. 다른 스테이지를 돌릴 때만 다시 녹화하면 돼.\n" +
-            "• 녹화 중엔 탭만 기록돼 (드래그·스크롤 X). 잘못 누르면 [↩].\n" +
-            "• 패널은 ⠿ 를 잡고 끌어서 게임 버튼을 가리지 않는 곳에 둬.\n" +
-            "• 업데이트는 앱을 열 때 자동 확인 (맨 위 버전 줄을 누르면 다시 시도).\n\n" +
+            "【자동 모드 — 기본】 녹화 필요 없음\n" +
+            "① 위의 ▶ 매크로 시작 → 화면 녹화 '전체 화면' 허용\n" +
+            "② 냥코에서 돌릴 스테이지의 '스테이지 선택' 화면으로 가기\n" +
+            "③ 떠있는 패널의 ▶ → 끝! 전투개시 → 전투 → 승리/패배 → OK 를 알아서 반복\n" +
+            "     • 진행 모드 켜면 깬 스테이지는 다음으로 넘어감\n" +
+            "     • 스스로 학습 켜면 전투 전략을 AI가 판 거듭하며 개선\n\n" +
+            "【녹화 모드】 자동 모드를 끄면 ⏺로 한 판 녹화한 그대로 반복 (냥코 말고 다른 게임용)\n" +
+            "     전투개시 → [⚔ 전투 시작] → 전투 → [⚔ 전투 끝] → 결과창 → [■ 저장]\n\n" +
+            "패널: ▶ 시작 / ⏸ 정지 / ⏺ 녹화 / ⚙ 이 화면 / ✕ 종료 (⠿ 잡고 끌면 이동)\n" +
+            "업데이트는 앱을 열 때 자동 확인 (맨 위 버전 줄을 누르면 다시 시도)\n\n" +
             "문제 해결\n" +
-            "• 아무것도 안 누름 / 인식 실패 → 인식 정확도 0.7로 낮추거나 다시 녹화\n" +
-            "• 엉뚱한 곳을 누름 → 인식 정확도 0.85로 올리기\n" +
+            "• 1분간 아는 화면이 안 나와서 정지 → 통솔력 부족·이벤트 팝업 등. 직접 닫고 다시 ▶\n" +
             "• 앱이 꺼짐 → 다시 켜면 빨간 상자에 오류가 떠. 캡처해서 보내줘"
         ))
         root.addView(btn("자세한 사용법 (웹)") {
@@ -145,6 +143,8 @@ class MainActivity : Activity() {
 
         // 3. 설정
         root.addView(header("3. 설정"))
+        cbAuto = check(root, "✨ 자동 모드 (녹화 없이 냥코 화면을 알아서 인식)", prefs.autoMode)
+        cbLoseStop = check(root, "패배하면 정지 (자동 모드, 진행·학습 모드가 아닐 때)", prefs.stopOnLoseAuto)
         etRepeat = field(root, "반복 횟수 (0 = 무한)", prefs.repeat.toString(), false)
         etInterval = field(root, "전투 연타 간격 (초)", prefs.tapInterval.toString(), true)
         etThr = field(root, "인식 정확도 (0.6~0.95)", prefs.threshold.toString(), true)
@@ -155,7 +155,7 @@ class MainActivity : Activity() {
         root.addView(small(
             "진행 모드: 스테이지 선택 화면에서 가운데 스테이지에 CLEAR! 가 붙어 있으면 오른쪽 다음 스테이지로 넘기고, " +
             "안 깬 스테이지면 전투개시. 같은 스테이지에서 정한 횟수만큼 못 깨면 멈춰 (편성을 바꿔줘야 하는 곳).\n" +
-            "※ 녹화할 때 첫 단계가 '전투개시!!' 버튼이어야 해."
+            "※ 녹화 모드로 쓸 땐 녹화 첫 단계가 '전투개시!!' 버튼이어야 해."
         ))
 
         root.addView(btn("녹화 지우기") {
@@ -238,7 +238,7 @@ class MainActivity : Activity() {
             "AI가 보는 것: 슬롯 밝기(낼 수 있는지), 대포 '발사 OK!!', 전투 화면인지\n" +
             "AI가 정하는 것: 어떤 슬롯을 쓸지, 각 슬롯 출격 간격, 처음 몇 초 기다릴지, 일꾼 레벨업 횟수, 대포 타이밍\n" +
             "학습 방법: 최고 전략을 조금씩 바꿔가며 전투 → 이기면(빨리 이길수록) 높은 점수 → 더 좋은 전략으로 교체 (진화 전략)\n\n" +
-            "• 녹화는 그대로 필요해 (전투개시 → ⚔ 전투 시작/끝 → 결과창). 전투 중 누른 곳은 학습 모드에선 안 써.\n" +
+            "• 자동 모드에선 녹화 필요 없음. 승리/패배 화면을 보고 결과를 기록해.\n" +
             "• 진행 모드와 같이 켜면: 깬 스테이지는 넘어가고, 막히면 그 스테이지에서 학습. 학습할 땐 '최대 도전'을 20~30으로 올려줘.\n" +
             "• 스테이지 하나에 수십 판 정도 지나면 전략이 눈에 띄게 달라져."
         ))
@@ -320,7 +320,8 @@ class MainActivity : Activity() {
         val ovl = Settings.canDrawOverlays(this)
         tvPerm.text = "${if (acc) "✅" else "❌"} 접근성     ${if (ovl) "✅" else "❌"} 다른 앱 위에 표시"
         val steps = RecStore.load(this)
-        val rec = if (steps.isEmpty()) "▫️ 녹화 없음 — 시작 후 ⏺로 한 판 녹화해줘"
+        val rec = if (prefs.autoMode) "✨ 자동 모드 — 녹화 없이 ▶만 누르면 돼"
+        else if (steps.isEmpty()) "▫️ 녹화 없음 — 시작 후 ⏺로 한 판 녹화해줘"
         else "✅ 녹화됨: ${steps.size}단계 (전투 ${steps.count { it.battle }}번, 전투 중 누른 곳 ${steps.sumOf { it.points.size }}개)"
         tvReg.text = rec + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
         val game = Attendance.findGame(this)
@@ -346,6 +347,8 @@ class MainActivity : Activity() {
         prefs.battleTimeout = (etTimeout.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
         prefs.tapEmpty = cbEmpty.isChecked
         prefs.progressMode = cbProgress.isChecked
+        prefs.autoMode = cbAuto.isChecked
+        prefs.stopOnLoseAuto = cbLoseStop.isChecked
         prefs.learnMode = cbLearn.isChecked
         prefs.maxTries = (etTries.text.toString().toIntOrNull() ?: 3).coerceIn(1, 99)
         prefs.collectData = cbCollect.isChecked

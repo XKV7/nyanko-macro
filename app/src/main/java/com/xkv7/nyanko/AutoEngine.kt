@@ -1,0 +1,292 @@
+package com.xkv7.nyanko
+
+import android.content.Context
+import android.graphics.Rect
+import android.os.SystemClock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import org.opencv.core.Core
+import java.io.File
+import kotlin.random.Random
+
+/**
+ * 녹화 없이 돌아가는 냥코 전용 자동 엔진.
+ * 앱에 내장된 기준 이미지(실제 스크린샷에서 잘라냄)로 화면을 알아보고 상황에 맞게 행동:
+ *   스테이지 선택 → (진행 모드면 CLEAR! 확인) → 전투개시
+ *   전투 → 전략(기본 or 학습 AI)대로 슬롯·일꾼·대포
+ *   승리/패배 → 결과 기록 → OK
+ *   그 밖의 팝업(재료 획득, 컨티뉴 불가 등) → 화면 가운데 탭
+ * 좌표는 기준 화면 1920x1200 → 실제 화면 크기로 환산.
+ */
+class AutoEngine(
+    private val ctx: Context,
+    private val cap: Capture,
+    private val tapper: TapService,
+    private val matcher: Matcher,
+    private val prefs: Prefs,
+    private val status: suspend (String) -> Unit,
+    private val aiStatus: suspend (String) -> Unit,
+) {
+    private fun asset(name: String) = File(ctx.filesDir, "builtin_$name").also { f ->
+        if (!f.exists()) ctx.assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
+    }
+
+    private val tStart = asset("start_btn.png")
+    private val tWin = asset("win.png")
+    private val tLose = asset("lose.png")
+    private val tOk = asset("ok_btn.png")
+    private val tLevel = asset("battle_level.png")
+    private val tCannon = asset("cannon_ok.png")
+    private val tClear = asset("clear.png")
+
+    private fun rx(x: Int) = x * cap.width / 1920f
+    private fun ry(y: Int) = y * cap.height / 1200f
+    private fun ref(x0: Int, y0: Int, x1: Int, y1: Int) =
+        Rect(rx(x0).toInt(), ry(y0).toInt(), rx(x1).toInt(), ry(y1).toInt())
+
+    /** 기준 이미지가 원래 자리 근처에 보이는지 */
+    private fun seen(f: File, r: Rect, thr: Double = 0.75) =
+        matcher.find(cap, f, r, thr, cap.height / 1200.0, roiOnly = true)
+
+    private fun inBattle() = seen(tLevel, ref(6, 955, 132, 1008), 0.7) != null
+    private fun isWin() = seen(tWin, ref(905, 370, 1400, 548)) != null
+    private fun isLose() = seen(tLose, ref(690, 285, 1030, 452)) != null
+    private fun okButton() = seen(tOk, ref(860, 1072, 1060, 1158))
+    private fun startButton() = seen(tStart, ref(1440, 800, 1785, 885))
+    private fun centerCleared() = seen(tClear, ref(719, 116, 827, 149), 0.7) != null
+    private fun cannonOk() = seen(tCannon, ref(1678, 1108, 1912, 1172), 0.7) != null
+
+    // ── 슬롯 준비 판정: 못 내는 슬롯은 약 0.61배로 어두워짐 → 최대 밝기의 0.8배 이상이면 준비 ──
+    private val slotX = intArrayOf(461, 705, 949, 1192, 1436)
+    private val slotY = intArrayOf(922, 1100)
+    private val maxBright = FloatArray(11)
+
+    private fun brightness(x0: Int, y0: Int, x1: Int, y1: Int): Float {
+        val g = cap.gray
+        val s = cap.scale
+        val r = org.opencv.core.Rect(
+            (rx(x0) * s).toInt(), (ry(y0) * s).toInt(),
+            ((rx(x1) - rx(x0)) * s).toInt().coerceAtLeast(1), ((ry(y1) - ry(y0)) * s).toInt().coerceAtLeast(1)
+        )
+        if (g.empty() || r.x + r.width > g.cols() || r.y + r.height > g.rows()) return 0f
+        val sub = g.submat(r)
+        val m = Core.mean(sub).`val`[0].toFloat()
+        sub.release()
+        return m
+    }
+
+    private fun ready(k: Int, b: Float): Boolean {
+        if (b > maxBright[k]) maxBright[k] = b
+        return b >= maxBright[k] * 0.8f
+    }
+
+    private fun slotReady(i: Int): Boolean {
+        val c = slotX[i % 5]
+        val y0 = if (i < 5) 853 else 1030
+        return ready(i, brightness(c - 93, y0, c + 93, y0 + 85))
+    }
+
+    private fun workerReady() = ready(10, brightness(0, 1010, 260, 1140))
+
+    private suspend fun tap(x: Float, y: Float) {
+        tapper.tap(x + Random.nextInt(-3, 4), y + Random.nextInt(-3, 4))
+    }
+
+    private suspend fun tapCenter() = tap(cap.width / 2f, cap.height / 2f)
+
+    private fun keep(label: String) {
+        if (prefs.collectData) Dataset.save(ctx, label) { cap.smallBitmap() }
+    }
+
+    suspend fun run() {
+        val repeat = prefs.repeat
+        val timeoutMs = prefs.battleTimeout * 1000L
+        val progress = prefs.progressMode
+        val maxTries = prefs.maxTries.coerceAtLeast(1)
+        val learner = if (prefs.learnMode) Learner(ctx) else null
+        val ai = Classifier.load(ctx)
+        var aiAt = 0L
+
+        var battles = 0
+        var wins = 0
+        var loses = 0
+        var pending = false      // 결과 화면을 기다리는 중
+        var pendingSec = 0
+        var afterBattle = false
+        var lastAct = SystemClock.uptimeMillis()
+        var lastCenterTap = 0L
+        var stageTries = 0
+        var moveTries = 0
+        var newClears = 0
+
+        fun score() = "승$wins 패$loses"
+        suspend fun resolve(result: String) {
+            if (!pending) return
+            pending = false
+            if (result == "win") wins++ else loses++
+            val l = learner
+            if (l != null) {
+                l.report(result, pendingSec)
+                val mark = when (result) { "win" -> "🟢"; "timeout" -> "🟡"; else -> "🔴" }
+                status("🧠 G${l.gen} $mark ${pendingSec}초\n최근승률 ${(l.recentWinRate() * 100).toInt()}%")
+            } else {
+                status("${battles}판 · ${score()}")
+            }
+        }
+        suspend fun aiTick() {
+            if (ai == null) return
+            val t = SystemClock.uptimeMillis()
+            if (t < aiAt) return
+            aiAt = t + 1500
+            val r = ai.classify(cap) ?: return
+            aiStatus("🧠 ${Dataset.NAMES[r.label]}\n${(r.prob * 100).toInt()}%")
+        }
+
+        status("자동 시작!")
+        while (currentCoroutineContext().isActive) {
+            if (!cap.grab()) { delay(100); continue }
+            aiTick()
+            val now = SystemClock.uptimeMillis()
+
+            // ── 전투 ──
+            if (inBattle()) {
+                val g = learner?.next() ?: Genome()
+                battles++
+                status(
+                    if (learner != null) "🧠 G${learner.gen + 1} 전투\n최근승률 ${(learner.recentWinRate() * 100).toInt()}%"
+                    else "⚔ ${battles}판째\n${score()}"
+                )
+                val sec = battle(g, timeoutMs)
+                pending = true
+                pendingSec = sec
+                afterBattle = true
+                lastAct = SystemClock.uptimeMillis()
+                if (sec * 1000L >= timeoutMs) resolve("timeout")
+                continue
+            }
+
+            // ── 승리 / 패배 ──
+            val win = isWin()
+            val lose = !win && isLose()
+            if (win || lose) {
+                keep("result")
+                resolve(if (win) "win" else "lose")
+                if (lose && prefs.stopOnLoseAuto && learner == null && !progress) {
+                    status("패배 → 정지\n${score()}"); return
+                }
+                val ok = okButton()
+                if (ok != null) tap(ok.x, ok.y) else tapCenter()
+                lastAct = now
+                delay(1200)
+                continue
+            }
+
+            // ── OK 버튼만 있는 화면 ──
+            val ok = okButton()
+            if (ok != null) {
+                keep("result")
+                tap(ok.x, ok.y)
+                lastAct = now
+                delay(1000)
+                continue
+            }
+
+            // ── 스테이지 선택 ──
+            val start = startButton()
+            if (start != null) {
+                keep("stage_select")
+                if (pending) {
+                    // 결과 화면을 못 봤으면 진행 모드에선 CLEAR! 로 판정
+                    if (progress) resolve(if (centerCleared()) "win" else "lose") else pending = false
+                }
+                afterBattle = false
+                if (progress) {
+                    if (centerCleared()) {
+                        if (stageTries > 0) {
+                            newClears++
+                            learner?.newStage()
+                        }
+                        stageTries = 0
+                        moveTries++
+                        if (moveTries > 4) {
+                            status("🏁 다음 스테이지 없음\n(새로 ${newClears}개 깸)"); return
+                        }
+                        if (moveTries <= 2) tap(rx(1425), ry(185)) else tap(rx(1780), ry(200))
+                        status("➡ 다음 스테이지\n(새로 ${newClears}개 깸)")
+                        lastAct = now
+                        delay(1500)
+                        continue
+                    }
+                    moveTries = 0
+                    if (stageTries >= maxTries) {
+                        status("❌ ${maxTries}번 실패\n여기서 막힘"); return
+                    }
+                    stageTries++
+                }
+                if (repeat > 0 && battles >= repeat) {
+                    status("✅ ${battles}판 끝\n${score()}"); return
+                }
+                tap(start.x, start.y)
+                lastAct = now
+                delay(2500)
+                continue
+            }
+
+            // ── 모르는 화면 ──
+            // 전투 직후의 팝업(재료 획득, 컨티뉴 불가 등)은 가운데 탭으로 넘김
+            if (afterBattle && now - lastCenterTap > 2000 && now - lastAct > 1500) {
+                tapCenter()
+                lastCenterTap = now
+            }
+            if (now - lastAct > 60_000) {
+                status("1분간 아는 화면이\n안 나와서 정지"); return
+            }
+            delay(250)
+        }
+    }
+
+    /** 전투 화면이 사라질 때까지 전략대로 플레이. 반환: 걸린 시간(초) */
+    private suspend fun battle(g: Genome, timeoutMs: Long): Int {
+        val start = SystemClock.uptimeMillis()
+        val lastT = LongArray(10)
+        var lastW = 0L
+        var workerUps = 0
+        var okSince = 0L
+        var miss = 0
+        var keepAt = 0L
+        while (currentCoroutineContext().isActive) {
+            val now = SystemClock.uptimeMillis()
+            if (now - start > timeoutMs) break
+            cap.grab()
+            if (!inBattle()) {
+                miss++
+                if (miss >= 5) break     // 전투 화면이 0.5초 넘게 안 보임 = 전투 끝
+                delay(100); continue
+            }
+            miss = 0
+            if (now > keepAt && now - start > 3000) { keep("battle"); keepAt = now + 1500 }
+            val tSec = (now - start) / 1000f
+            for (i in 0 until 10) {
+                if (!g.on[i] || tSec < g.start[i]) continue
+                if (now - lastT[i] < (g.gap[i] * 1000).toLong()) continue
+                if (!slotReady(i)) continue
+                tap(rx(slotX[i % 5]), ry(slotY[i / 5]))
+                lastT[i] = now
+            }
+            if (workerUps < g.workerMax && now - lastW > 1500 && workerReady()) {
+                tap(rx(130), ry(1100)); workerUps++; lastW = now
+            }
+            if (g.cannonDelay >= 0f) {
+                if (cannonOk()) {
+                    if (okSince == 0L) okSince = now
+                    if (now - okSince >= (g.cannonDelay * 1000).toLong()) {
+                        tap(rx(1790), ry(1110)); okSince = 0L
+                    }
+                } else okSince = 0L
+            }
+            delay(120)
+        }
+        return ((SystemClock.uptimeMillis() - start) / 1000).toInt()
+    }
+}
