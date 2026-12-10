@@ -183,21 +183,33 @@ class MacroService : Service() {
         }
     }
 
-    private fun icon(text: String, onClick: () -> Unit) = TextView(this).apply {
+    /** 화면 크기에 맞춘 패널 버튼 크기 (태블릿 50dp, 폰 42dp) */
+    private val btnDp by lazy { if (resources.configuration.smallestScreenWidthDp >= 600) 50 else 42 }
+
+    private fun icon(text: String, accent: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
-        textSize = 20f
+        textSize = if (btnDp >= 50) 19f else 16f
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
-        layoutParams = LinearLayout.LayoutParams(px(48), px(46))
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x55FFFFFF),
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (accent) Theme.PRIMARY else Theme.PANEL_BTN)
+            }, null
+        )
+        layoutParams = LinearLayout.LayoutParams(px(btnDp - 6), px(btnDp - 6)).apply {
+            setMargins(px(3), px(3), px(3), px(3))
+        }
         setOnClickListener { onClick() }
     }
 
-    private fun chip(text: String, color: Int = 0xFF3A3A3A.toInt(), onClick: () -> Unit) = TextView(this).apply {
+    private fun chip(text: String, color: Int = 0xFF3A322B.toInt(), onClick: () -> Unit) = TextView(this).apply {
         this.text = text
-        textSize = 14f
+        textSize = if (btnDp >= 50) 14f else 12f
         setTextColor(Color.WHITE)
         setPadding(px(12), px(9), px(12), px(9))
-        background = GradientDrawable().apply { setColor(color); cornerRadius = 8 * dp }
+        background = GradientDrawable().apply { setColor(color); cornerRadius = 14 * dp }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(px(3), px(3), px(3), px(3)) }
@@ -231,8 +243,12 @@ class MacroService : Service() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = GradientDrawable().apply { setColor(0xE61E1E1E.toInt()); cornerRadius = 14 * dp }
-            setPadding(px(2), px(2), px(2), px(6))
+            background = GradientDrawable().apply {
+                setColor(Theme.PANEL); cornerRadius = 22 * dp
+                setStroke(px(1), 0x33FFB347)
+            }
+            elevation = 8 * dp
+            setPadding(px(3), px(2), px(3), px(8))
         }
         val lp = overlayLp(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -241,8 +257,8 @@ class MacroService : Service() {
 
         root.addView(dragHandle { dx, dy ->
             lp.x += dx.toInt(); lp.y += dy.toInt(); wm.updateViewLayout(root, lp)
-        }.apply { layoutParams = LinearLayout.LayoutParams(px(48), px(28)) })
-        runView = icon("▶") { toggleRun() }
+        }.apply { layoutParams = LinearLayout.LayoutParams(px(btnDp), px(24)) })
+        runView = icon("▶", accent = true) { toggleRun() }
         root.addView(runView)
         root.addView(icon("⏺") { startRecording() })
         root.addView(icon("⚙") { openApp() })
@@ -252,7 +268,7 @@ class MacroService : Service() {
             textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(px(btnDp + 12), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) }
         }
         root.addView(statusView)
         aiView = TextView(this).apply {
@@ -260,7 +276,7 @@ class MacroService : Service() {
             textSize = 9f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(129, 212, 250))
-            layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(px(btnDp + 12), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         root.addView(aiView)
         wm.addView(root, lp)
@@ -302,15 +318,18 @@ class MacroService : Service() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply { setColor(0xE6000000.toInt()); cornerRadius = 10 * dp }
-            setPadding(px(2), px(2), px(6), px(2))
+            background = GradientDrawable().apply {
+                setColor(Theme.PANEL); cornerRadius = 18 * dp
+                setStroke(px(1), 0x33FFB347)
+            }
+            setPadding(px(4), px(3), px(6), px(3))
         }
         val info = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.rgb(255, 213, 79))
             setPadding(px(6), 0, px(6), 0)
         }
-        val btnBattle = chip("⚔ 전투 시작", 0xFFC62828.toInt()) {}
+        val btnBattle = chip("⚔ 전투 시작", Theme.RED) {}
         val upd: () -> Unit = {
             val b = recBattle
             info.text = if (b != null) "⚔ 전투 녹화 · 누른 곳 ${b.size}개" else "⏺ 녹화 중 · ${recSteps.size}단계"
@@ -326,7 +345,7 @@ class MacroService : Service() {
         ).apply { topMargin = px(8) }
 
         bar.addView(dragHandle { dx, dy ->
-            bar.translationX += dx; bar.translationY += dy
+            (bar.parent as? View)?.let { it.translationX += dx; it.translationY += dy }
         })
         bar.addView(info)
         bar.addView(btnBattle)
@@ -340,7 +359,7 @@ class MacroService : Service() {
             }
             upd()
         })
-        bar.addView(chip("■ 저장", 0xFF2E7D32.toInt()) {
+        bar.addView(chip("■ 저장", Theme.GREEN) {
             finishBattle()
             if (recSteps.none { !it.battle }) {
                 toast("버튼을 하나 이상 눌러서 녹화해줘")
@@ -355,7 +374,12 @@ class MacroService : Service() {
             }
         })
         bar.addView(chip("✕") { closeFull() })
-        root.addView(bar, barLp)
+        // 좁은 화면에선 가로 스크롤
+        val barScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+        }
+        root.addView(barScroll, barLp)
 
         // 화면 아무 데나 탭 → 기록 후 게임에 그대로 전달
         var downX = 0f

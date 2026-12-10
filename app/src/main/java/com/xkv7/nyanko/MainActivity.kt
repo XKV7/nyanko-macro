@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,9 +16,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -33,24 +34,22 @@ import org.opencv.android.OpenCVLoader
 class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
-    private lateinit var tvPerm: TextView
-    private lateinit var tvReg: TextView
     private lateinit var etRepeat: EditText
     private lateinit var etInterval: EditText
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
-    private lateinit var cbEmpty: CheckBox
-    private lateinit var cbAuto: CheckBox
-    private lateinit var cbLoseStop: CheckBox
-    private lateinit var cbProgress: CheckBox
+    private lateinit var cbEmpty: CompoundButton
+    private lateinit var cbAuto: CompoundButton
+    private lateinit var cbLoseStop: CompoundButton
+    private lateinit var cbProgress: CompoundButton
     private lateinit var etTries: EditText
     private lateinit var tvUpdate: TextView
-    private lateinit var cbAttend: CheckBox
+    private lateinit var cbAttend: CompoundButton
     private lateinit var etAttendTime: EditText
     private lateinit var tvAttend: TextView
-    private lateinit var cbCollect: CheckBox
+    private lateinit var cbCollect: CompoundButton
     private lateinit var tvAi: TextView
-    private lateinit var cbLearn: CheckBox
+    private lateinit var cbLearn: CompoundButton
     private lateinit var tvLearn: TextView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var updateChecked = false
@@ -65,130 +64,221 @@ class MainActivity : Activity() {
         CrashLog.install(this)
         try { OpenCVLoader.initLocal() } catch (_: Throwable) {}
         prefs = Prefs(this)
+        window.statusBarColor = Theme.HERO_TOP
+        window.navigationBarColor = Theme.BG
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        buildUi()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(24), px(16), px(24), px(32))
-            setBackgroundColor(Color.rgb(250, 247, 240))
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
+    }
 
-        root.addView(TextView(this).apply {
-            text = "🐱 냥코 매크로"
-            textSize = 26f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.rgb(40, 40, 40))
-        })
+    /** 화면 회전·크기 변경 → 입력값 저장 후 레이아웃 다시 그리기 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (built) save()
+        val upd = if (built) tvUpdate.text else null
+        buildUi()
+        if (upd != null) tvUpdate.text = upd
+        refresh()
+    }
 
-        tvUpdate = small("버전 #${Updater.currentBuild(this)} · 업데이트 확인 중…").also { root.addView(it) }
-        tvUpdate.setOnClickListener { pendingUpdate?.let { runUpdate(it) } }
+    private var built = false
 
-        // 시작 버튼 (맨 위에 크게)
-        root.addView(Button(this).apply {
-            text = "▶  매크로 시작"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(Color.rgb(255, 143, 0)); cornerRadius = 14 * dp }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(64)).apply {
-                topMargin = px(12)
-            }
-            setOnClickListener { start() }
-        })
-        tvReg = small("").also { root.addView(it) }
+    private fun buildUi() {
+        val ui = Ui(this)
+        this.ui = ui
+        val widthDp = resources.configuration.screenWidthDp
+        val twoCol = widthDp >= 840
+        val pad = if (widthDp >= 600) 24 else 14
+        val gap = if (widthDp >= 600) 16 else 12
+
+        val page = ui.column(pad, pad).apply { setBackgroundColor(Theme.BG) }
+
+        // ── 히어로 (상단 주황 카드) ──
+        page.addView(hero(ui), ui.lp(bottom = gap))
+
         CrashLog.read(this)?.let { log ->
-            root.addView(TextView(this).apply {
-                text = "⚠ 지난번에 오류로 꺼졌어 (길게 눌러 복사 가능, 이 화면을 캡처해서 보내줘)\n\n$log"
-                textSize = 11f
-                setTextIsSelectable(true)
-                setTextColor(Color.rgb(183, 28, 28))
-                setBackgroundColor(Color.rgb(255, 235, 238))
-                setPadding(px(10), px(10), px(10), px(10))
-            })
-            root.addView(btn("오류 기록 지우기") { CrashLog.clear(this); recreate() })
+            val c = ui.card("⚠️", "지난번에 오류로 꺼졌어", "이 카드를 캡처해서 보내줘 (길게 눌러 복사 가능)")
+            c.addView(ui.infoBox(log, Theme.RED_SOFT, Theme.RED).apply { textSize = 11f; setTextIsSelectable(true) })
+            c.addView(ui.button("오류 기록 지우기") { CrashLog.clear(this); recreate() }, ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, top = 10))
+            page.addView(c, ui.lp(bottom = gap))
         }
 
-        // 1. 권한
-        root.addView(header("1. 권한 (처음 한 번)"))
-        val permRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        permRow.addView(btn("접근성 켜기") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-        permRow.addView(btn("다른 앱 위에 표시") {
+        val left = ui.column()
+        val right = ui.column()
+        left.addView(permCard(ui), ui.lp(bottom = gap))
+        left.addView(modeCard(ui), ui.lp(bottom = gap))
+        left.addView(learnCard(ui), ui.lp(bottom = gap))
+        right.addView(settingsCard(ui), ui.lp(bottom = gap))
+        right.addView(attendCard(ui), ui.lp(bottom = gap))
+        right.addView(aiCard(ui), ui.lp(bottom = gap))
+        right.addView(helpCard(ui), ui.lp(bottom = gap))
+
+        if (twoCol) {
+            val cols = ui.row().apply { gravity = Gravity.TOP }
+            cols.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = ui.px(gap / 2) })
+            cols.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = ui.px(gap / 2) })
+            page.addView(cols)
+        } else {
+            page.addView(left)
+            page.addView(right)
+        }
+        page.addView(ui.text("Made with ❤ by XKV7 · github.com/XKV7/nyanko-macro", 11f, Theme.MUTED).apply {
+            gravity = Gravity.CENTER
+        }, ui.lp(top = 4, bottom = 8))
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Theme.BG)
+            isFillViewport = true
+            addView(page)
+        })
+        built = true
+    }
+
+    private lateinit var ui: Ui
+    private lateinit var chipAcc: TextView
+    private lateinit var chipOvl: TextView
+    private lateinit var tvStatus: TextView
+
+    private fun hero(ui: Ui): View {
+        val h = ui.column(22, 20).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, intArrayOf(Theme.HERO_TOP, Theme.HERO_BOTTOM)
+            ).apply { cornerRadius = ui.pxf(24f) }
+            elevation = ui.pxf(4f)
+        }
+        val top = ui.row()
+        val titles = ui.column()
+        titles.addView(ui.text("🐱 냥코 매크로", 26f, Color.WHITE, true))
+        tvUpdate = ui.text("버전 #${Updater.currentBuild(this)} · 업데이트 확인 중…", 12f, Color.parseColor("#FFF3D6"))
+        tvUpdate.setOnClickListener { pendingUpdate?.let { runUpdate(it) } }
+        titles.addView(tvUpdate)
+        top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        h.addView(top)
+
+        val wide = resources.configuration.screenWidthDp >= 600
+        val actions = if (wide) ui.row() else ui.column()
+        val startBtn = TextView(this).apply {
+            text = "▶  매크로 시작"
+            textSize = 19f
+            gravity = Gravity.CENTER
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Theme.PRIMARY_DARK)
+            background = ui.ripple(ui.round(Color.WHITE, 30f), 0x33FF8A00)
+            elevation = ui.pxf(3f)
+            isClickable = true
+            setOnClickListener { start() }
+        }
+        tvStatus = ui.text("", 13f, Color.WHITE).apply {
+            background = ui.round(0x33FFFFFF, 14f)
+            setPadding(ui.px(14), ui.px(10), ui.px(14), ui.px(10))
+        }
+        if (wide) {
+            actions.addView(startBtn, LinearLayout.LayoutParams(ui.px(260), ui.px(58)))
+            actions.addView(tvStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = ui.px(16) })
+        } else {
+            actions.addView(startBtn, ui.lp(h = ui.px(56)))
+            actions.addView(tvStatus, ui.lp(top = 10))
+        }
+        h.addView(actions, ui.lp(top = 16))
+        return h
+    }
+
+    private fun permCard(ui: Ui): View {
+        val c = ui.card("🔑", "권한", "처음 한 번만 켜면 돼")
+        fun permRow(name: String, chip: TextView, action: () -> Unit) {
+            val r = ui.row().apply { setPadding(0, ui.px(6), 0, ui.px(6)) }
+            r.addView(ui.text(name, 15f, Theme.TEXT, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(chip)
+            r.addView(ui.button("열기") { action() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(10) })
+            c.addView(r)
+        }
+        chipAcc = ui.chip("꺼짐", false)
+        chipOvl = ui.chip("꺼짐", false)
+        permRow("접근성 (자동 탭)", chipAcc) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        permRow("다른 앱 위에 표시", chipOvl) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        })
-        permRow.addView(btn("제한된 설정 허용") {
+        }
+        val hint = ui.row().apply { setPadding(0, ui.px(8), 0, 0) }
+        hint.addView(ui.text("접근성이 회색으로 막혀 있으면 → 오른쪽 위 ⋮ → '제한된 설정 허용'", 12f, Theme.MUTED),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        hint.addView(ui.button("앱 정보") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(10) })
+        c.addView(hint)
+        return c
+    }
+
+    private fun modeCard(ui: Ui): View {
+        val c = ui.card("🎮", "모드", "켜고 끄면 다음 ▶부터 적용")
+        cbAuto = ui.switchRow(c, "✨ 자동 모드", "녹화 없이 냥코 화면을 알아서 인식 (끄면 녹화 모드)", prefs.autoMode)
+        cbProgress = ui.switchRow(c, "🚀 진행 모드", "CLEAR! 붙은 스테이지는 넘기고 다음 스테이지로", prefs.progressMode)
+        cbLearn = ui.switchRow(c, "🧠 스스로 학습", "AI가 전투하며 전략을 판마다 개선", prefs.learnMode)
+        cbLoseStop = ui.switchRow(c, "🛑 패배하면 정지", "자동 모드에서 진행·학습 모드가 아닐 때", prefs.stopOnLoseAuto)
+        cbEmpty = ui.switchRow(c, "👆 막히면 가운데 탭", "결과창·팝업에서 버튼을 못 찾을 때", prefs.tapEmpty)
+        return c
+    }
+
+    private fun learnCard(ui: Ui): View {
+        val c = ui.card("🧠", "학습 현황", "진화 전략으로 전투 전략을 스스로 개선")
+        tvLearn = ui.infoBox("", Theme.GREEN_SOFT)
+        c.addView(tvLearn)
+        val r = ui.row().apply { setPadding(0, ui.px(10), 0, 0) }
+        r.addView(ui.button("학습 기록 초기화", color = Theme.RED) {
+            Learner(this).reset(); refresh(); toast("학습 기록을 지웠어")
         })
-        root.addView(permRow)
-        tvPerm = small("").also { root.addView(it) }
-        root.addView(small("접근성이 회색으로 막혀 있으면: '제한된 설정 허용' → 오른쪽 위 ⋮ → 제한된 설정 허용 후 다시 켜기"))
+        c.addView(r)
+        c.addView(ui.text(
+            "보는 것: 슬롯 밝기 · 대포 발사 OK · 전투 화면\n" +
+            "정하는 것: 쓸 슬롯 · 출격 간격 · 첫 대기 · 일꾼 레벨업 · 대포 타이밍\n" +
+            "학습 땐 '최대 도전'을 20~30으로 올려줘.", 12f, Theme.MUTED
+        ), ui.lp(top = 10))
+        return c
+    }
 
-        // 2. 사용법
-        root.addView(header("2. 사용법"))
-        root.addView(small(
-            "【자동 모드 — 기본】 녹화 필요 없음\n" +
-            "① 위의 ▶ 매크로 시작 → 화면 녹화 '전체 화면' 허용\n" +
-            "② 냥코에서 돌릴 스테이지의 '스테이지 선택' 화면으로 가기\n" +
-            "③ 떠있는 패널의 ▶ → 끝! 전투개시 → 전투 → 승리/패배 → OK 를 알아서 반복\n" +
-            "     • 진행 모드 켜면 깬 스테이지는 다음으로 넘어감\n" +
-            "     • 스스로 학습 켜면 전투 전략을 AI가 판 거듭하며 개선\n\n" +
-            "【녹화 모드】 자동 모드를 끄면 ⏺로 한 판 녹화한 그대로 반복 (냥코 말고 다른 게임용)\n" +
-            "     전투개시 → [⚔ 전투 시작] → 전투 → [⚔ 전투 끝] → 결과창 → [■ 저장]\n\n" +
-            "패널: ▶ 시작 / ⏸ 정지 / ⏺ 녹화 / ⚙ 이 화면 / ✕ 종료 (⠿ 잡고 끌면 이동)\n" +
-            "업데이트는 앱을 열 때 자동 확인 (맨 위 버전 줄을 누르면 다시 시도)\n\n" +
-            "문제 해결\n" +
-            "• 1분간 아는 화면이 안 나와서 정지 → 통솔력 부족·이벤트 팝업 등. 직접 닫고 다시 ▶\n" +
-            "• 앱이 꺼짐 → 다시 켜면 빨간 상자에 오류가 떠. 캡처해서 보내줘"
-        ))
-        root.addView(btn("자세한 사용법 (웹)") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/XKV7/nyanko-macro#readme")))
-        })
+    private fun settingsCard(ui: Ui): View {
+        val c = ui.card("⚙️", "세부 설정")
+        etRepeat = ui.field(c, "반복 횟수 (0 = 무한)", prefs.repeat.toString(), false, "판")
+        etTries = ui.field(c, "같은 스테이지 최대 도전", prefs.maxTries.toString(), false, "회")
+        etTimeout = ui.field(c, "전투 제한 시간", prefs.battleTimeout.toString(), false, "초")
+        etInterval = ui.field(c, "녹화 모드 연타 간격", prefs.tapInterval.toString(), true, "초")
+        etThr = ui.field(c, "녹화 모드 인식 정확도", prefs.threshold.toString(), true, "")
+        val r = ui.row().apply { setPadding(0, ui.px(8), 0, 0) }
+        r.addView(ui.button("녹화 지우기") { RecStore.clear(this); refresh(); toast("녹화를 지웠어") })
+        c.addView(r)
+        return c
+    }
 
-        // 3. 설정
-        root.addView(header("3. 설정"))
-        cbAuto = check(root, "✨ 자동 모드 (녹화 없이 냥코 화면을 알아서 인식)", prefs.autoMode)
-        cbLoseStop = check(root, "패배하면 정지 (자동 모드, 진행·학습 모드가 아닐 때)", prefs.stopOnLoseAuto)
-        etRepeat = field(root, "반복 횟수 (0 = 무한)", prefs.repeat.toString(), false)
-        etInterval = field(root, "전투 연타 간격 (초)", prefs.tapInterval.toString(), true)
-        etThr = field(root, "인식 정확도 (0.6~0.95)", prefs.threshold.toString(), true)
-        etTimeout = field(root, "전투 제한 시간 (초)", prefs.battleTimeout.toString(), false)
-        cbEmpty = check(root, "결과창에서 막히면 화면 가운데 탭", prefs.tapEmpty)
-        cbProgress = check(root, "🚀 진행 모드: 깬 스테이지면 다음 스테이지로 자동 이동", prefs.progressMode)
-        etTries = field(root, "같은 스테이지 최대 도전 (회)", prefs.maxTries.toString(), false)
-        root.addView(small(
-            "진행 모드: 스테이지 선택 화면에서 가운데 스테이지에 CLEAR! 가 붙어 있으면 오른쪽 다음 스테이지로 넘기고, " +
-            "안 깬 스테이지면 전투개시. 같은 스테이지에서 정한 횟수만큼 못 깨면 멈춰 (편성을 바꿔줘야 하는 곳).\n" +
-            "※ 녹화 모드로 쓸 땐 녹화 첫 단계가 '전투개시!!' 버튼이어야 해."
-        ))
-
-        root.addView(btn("녹화 지우기") {
-            RecStore.clear(this)
-            refresh()
-            toast("녹화를 지웠어")
-        })
-
-        // 4. 출석 자동 받기
-        root.addView(header("4. 출석 자동 받기"))
-        cbAttend = check(root, "매일 자동으로 냥코 켜서 출석", prefs.attendOn)
-        etAttendTime = field(
-            root, "시간 (24시간, 예 09:00)",
+    private fun attendCard(ui: Ui): View {
+        val c = ui.card("📅", "출석 자동 받기", "정한 시간에 냥코를 켜서 접속 보상 받기")
+        cbAttend = ui.switchRow(c, "매일 자동 출석", null, prefs.attendOn)
+        etAttendTime = ui.field(
+            c, "시간 (24시간)",
             String.format(java.util.Locale.KOREA, "%02d:%02d", prefs.attendMinute / 60, prefs.attendMinute % 60),
             false
         ).apply { inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME }
-        tvAttend = small("").also { root.addView(it) }
-        root.addView(btn("지금 한 번 테스트") {
-            save()
-            Attendance.run(this)
-        })
-        root.addView(small(
-            "• 정한 시간에 화면을 켜고 냥코 실행 → 타이틀 탭 → 30초 뒤 홈으로 나와.\n" +
-            "• 화면 잠금이 PIN·패턴·지문이면 앱이 못 풀어. 스와이프 잠금이나 '없음'이어야 해.\n" +
-            "• 몇 분 정도 늦게 실행될 수 있어. 첫날엔 보상이 실제로 들어왔는지 확인해줘."
-        ))
+        tvAttend = ui.infoBox("", Theme.BLUE_SOFT)
+        c.addView(tvAttend, ui.lp(top = 6))
+        val r = ui.row().apply { setPadding(0, ui.px(10), 0, 0) }
+        r.addView(ui.button("지금 테스트") { save(); Attendance.run(this) })
+        c.addView(r)
+        c.addView(ui.text("화면 잠금이 PIN·패턴·지문이면 동작 안 해. 몇 분 늦게 실행될 수 있어.", 12f, Theme.MUTED), ui.lp(top = 8))
+        return c
+    }
 
-        // 5. AI 화면 인식
-        root.addView(header("5. AI 화면 인식 (실험)"))
-        cbCollect = check(root, "▶ 반복 중에 학습용 화면 자동 수집", prefs.collectData)
-        tvAi = small("").also { root.addView(it) }
-        val aiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        aiRow.addView(btn("데이터 내보내기 (zip)") {
+    private fun aiCard(ui: Ui): View {
+        val c = ui.card("🔬", "AI 화면 인식 (실험)", "직접 모은 데이터로 화면 분류 모델 학습")
+        cbCollect = ui.switchRow(c, "학습용 화면 자동 수집", "▶ 실행 중 화면을 종류별로 저장", prefs.collectData)
+        tvAi = ui.infoBox("")
+        c.addView(tvAi, ui.lp(top = 6))
+        val wrap = ui.column()
+        val r1 = ui.row().apply { setPadding(0, ui.px(10), 0, 0) }
+        r1.addView(ui.button("📦 데이터 내보내기", filled = true) {
             toast("내보내는 중…")
             scope.launch {
                 val where = try {
@@ -200,56 +290,53 @@ class MainActivity : Activity() {
                 tvAi.text = tvAi.text.toString() + "\n📦 $where"
             }
         })
-        aiRow.addView(btn("모델 불러오기 (.onnx)") {
+        r1.addView(ui.button("📂 모델 불러오기") {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             startActivityForResult(i, REQ_MODEL)
-        })
-        root.addView(aiRow)
-        val aiRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        aiRow2.addView(btn("수집 데이터 지우기") {
-            Dataset.clear(this); refresh(); toast("지웠어")
-        })
-        aiRow2.addView(btn("모델 삭제") {
-            Classifier.remove(this); refresh(); toast("모델을 지웠어")
-        })
-        root.addView(aiRow2)
-        root.addView(small(
-            "① ▶ 반복을 돌리면 화면이 '스테이지 선택·출격 준비·전투·결과'로 자동 분류돼서 저장돼.\n" +
-            "② 충분히 모이면 (종류별 200장 이상 권장) 내보내기 → zip을 PC로 옮겨.\n" +
-            "③ PC에서 training/train.py 실행 → model.onnx 생성 → 태블릿으로 옮겨서 '모델 불러오기'.\n" +
-            "④ 매크로 패널 아래에 🧠 로 AI가 판단한 지금 화면이 표시돼.\n" +
-            "자세한 방법은 '자세한 사용법 (웹)'에 있어."
-        ))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(8) })
+        wrap.addView(r1)
+        val r2 = ui.row().apply { setPadding(0, ui.px(8), 0, 0) }
+        r2.addView(ui.button("수집 데이터 지우기", color = Theme.RED) { Dataset.clear(this); refresh(); toast("지웠어") })
+        r2.addView(ui.button("모델 삭제", color = Theme.RED) { Classifier.remove(this); refresh(); toast("모델을 지웠어") },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(8) })
+        wrap.addView(r2)
+        c.addView(wrap)
+        c.addView(ui.text(
+            "종류별 200장 이상 모이면 내보내기 → PC의 training 폴더에서 학습하기.bat → model.onnx 를 불러오기",
+            12f, Theme.MUTED
+        ), ui.lp(top = 8))
+        return c
+    }
 
-        // 6. 스스로 학습
-        root.addView(header("6. 🧠 스스로 학습하는 전투 AI"))
-        cbLearn = check(root, "전투를 AI가 직접 판단 + 결과로 전략을 스스로 개선", prefs.learnMode)
-        tvLearn = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.rgb(30, 30, 30))
-            setBackgroundColor(Color.rgb(232, 245, 233))
-            setPadding(px(12), px(10), px(12), px(10))
+    private fun helpCard(ui: Ui): View {
+        val c = ui.card("📖", "사용법")
+        val body = ui.text(
+            "✨ 자동 모드 (기본)\n" +
+            "1. 위의 ▶ 매크로 시작 → 화면 녹화 '전체 화면' 허용\n" +
+            "2. 냥코의 '스테이지 선택' 화면으로 가기\n" +
+            "3. 떠있는 패널의 ▶ → 전투개시 → 전투 → 승리/패배 → OK 를 알아서 반복\n\n" +
+            "⏺ 녹화 모드 (자동 모드 끄면, 다른 게임용)\n" +
+            "⏺ → 버튼 누르기 → [⚔ 전투 시작] → 전투 → [⚔ 전투 끝] → 결과창 → [■ 저장] → ▶\n\n" +
+            "패널: ▶ 시작 · ⏸ 정지 · ⏺ 녹화 · ⚙ 설정 · ✕ 종료 (⠿ 잡고 끌면 이동)\n\n" +
+            "문제 해결\n" +
+            "• '1분간 아는 화면이 안 나와서 정지' → 통솔력 부족·이벤트 팝업. 직접 닫고 다시 ▶\n" +
+            "• 앱이 꺼짐 → 다시 켜면 오류 카드가 떠. 캡처해서 보내줘",
+            13f, Theme.TEXT
+        ).apply { visibility = View.GONE }
+        val toggle = ui.button("펼치기 ▾") {}
+        toggle.setOnClickListener {
+            val open = body.visibility != View.VISIBLE
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            toggle.text = if (open) "접기 ▴" else "펼치기 ▾"
         }
-        root.addView(tvLearn)
-        root.addView(btn("학습 기록 초기화") {
-            Learner(this).reset(); refresh(); toast("학습 기록을 지웠어")
-        })
-        root.addView(small(
-            "AI가 보는 것: 슬롯 밝기(낼 수 있는지), 대포 '발사 OK!!', 전투 화면인지\n" +
-            "AI가 정하는 것: 어떤 슬롯을 쓸지, 각 슬롯 출격 간격, 처음 몇 초 기다릴지, 일꾼 레벨업 횟수, 대포 타이밍\n" +
-            "학습 방법: 최고 전략을 조금씩 바꿔가며 전투 → 이기면(빨리 이길수록) 높은 점수 → 더 좋은 전략으로 교체 (진화 전략)\n\n" +
-            "• 자동 모드에선 녹화 필요 없음. 승리/패배 화면을 보고 결과를 기록해.\n" +
-            "• 진행 모드와 같이 켜면: 깬 스테이지는 넘어가고, 막히면 그 스테이지에서 학습. 학습할 땐 '최대 도전'을 20~30으로 올려줘.\n" +
-            "• 스테이지 하나에 수십 판 정도 지나면 전략이 눈에 띄게 달라져."
-        ))
-
-        setContentView(ScrollView(this).apply { addView(root) })
-
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-        }
+        val r = ui.row()
+        r.addView(toggle)
+        r.addView(ui.button("웹에서 자세히") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/XKV7/nyanko-macro#readme")))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(8) })
+        c.addView(r)
+        c.addView(body, ui.lp(top = 10))
+        return c
     }
 
     override fun onResume() {
@@ -316,20 +403,33 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        if (!built) return
         val acc = accOn()
         val ovl = Settings.canDrawOverlays(this)
-        tvPerm.text = "${if (acc) "✅" else "❌"} 접근성     ${if (ovl) "✅" else "❌"} 다른 앱 위에 표시"
+        ui.setChip(chipAcc, if (acc) "켜짐" else "꺼짐", acc)
+        ui.setChip(chipOvl, if (ovl) "켜짐" else "꺼짐", ovl)
         val steps = RecStore.load(this)
-        val rec = if (prefs.autoMode) "✨ 자동 모드 — 녹화 없이 ▶만 누르면 돼"
-        else if (steps.isEmpty()) "▫️ 녹화 없음 — 시작 후 ⏺로 한 판 녹화해줘"
-        else "✅ 녹화됨: ${steps.size}단계 (전투 ${steps.count { it.battle }}번, 전투 중 누른 곳 ${steps.sumOf { it.points.size }}개)"
-        tvReg.text = rec + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
+        val mode = when {
+            prefs.autoMode -> "✨ 자동 모드 — 녹화 없이 ▶만 누르면 돼"
+            steps.isEmpty() -> "⏺ 녹화 모드 — 아직 녹화 없음"
+            else -> "⏺ 녹화 모드 — ${steps.size}단계 녹화됨"
+        }
+        val extras = listOfNotNull(
+            if (prefs.progressMode) "🚀 진행" else null,
+            if (prefs.learnMode) "🧠 학습" else null,
+        ).joinToString(" · ")
+        val run = when {
+            !acc || !ovl -> "⚠ 아래 권한부터 켜줘"
+            MacroService.running -> "🟢 실행 중 — 냥코로 돌아가서 떠있는 패널을 써"
+            else -> "준비 완료"
+        }
+        tvStatus.text = mode + (if (extras.isNotEmpty()) "\n$extras" else "") + "\n" + run
         val game = Attendance.findGame(this)
         tvAttend.text = "예약: ${Attendance.nextText(this)}" +
-            (if (game == null) "  ⚠ 냥코가 설치돼 있지 않음" else "") +
+            (if (game == null) "\n⚠ 냥코가 설치돼 있지 않음" else "") +
             (if (prefs.lastAttend.isNotEmpty()) "\n마지막: ${prefs.lastAttend}" else "")
         val c = Dataset.counts(this)
-        tvAi.text = "수집: " + Dataset.CLASSES.joinToString("  ") { "${Dataset.NAMES[it]} ${c[it]}" } +
+        tvAi.text = "수집: " + Dataset.CLASSES.joinToString(" · ") { "${Dataset.NAMES[it]} ${c[it]}" } +
             "\n모델: " + if (Classifier.has(this)) "✅ 불러옴" else "없음"
         tvLearn.text = Learner(this).summary()
     }
@@ -341,6 +441,7 @@ class MainActivity : Activity() {
     }
 
     private fun save() {
+        if (!built) return
         prefs.repeat = etRepeat.text.toString().toIntOrNull()?.coerceAtLeast(0) ?: 0
         prefs.tapInterval = (etInterval.text.toString().toFloatOrNull() ?: 0.8f).coerceIn(0.1f, 30f)
         prefs.threshold = (etThr.text.toString().toFloatOrNull() ?: 0.78f).coerceIn(0.5f, 0.99f)
@@ -409,54 +510,6 @@ class MainActivity : Activity() {
     // ───────── UI 헬퍼 ─────────
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-
-    private fun header(s: String) = TextView(this).apply {
-        text = s
-        textSize = 18f
-        setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.rgb(230, 81, 0))
-        setPadding(0, px(22), 0, px(6))
-    }
-
-    private fun small(s: String) = TextView(this).apply {
-        text = s
-        textSize = 13f
-        setTextColor(Color.rgb(90, 90, 90))
-        setPadding(0, px(6), 0, px(2))
-    }
-
-    private fun btn(s: String, onClick: () -> Unit) = Button(this).apply {
-        text = s
-        isAllCaps = false
-        setOnClickListener { onClick() }
-    }
-
-    private fun field(parent: LinearLayout, label: String, value: String, decimal: Boolean): EditText {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(TextView(this).apply {
-            text = label
-            textSize = 15f
-            setTextColor(Color.rgb(50, 50, 50))
-        }, LinearLayout.LayoutParams(px(220), ViewGroup.LayoutParams.WRAP_CONTENT))
-        val et = EditText(this).apply {
-            setText(value)
-            inputType = if (decimal) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            else InputType.TYPE_CLASS_NUMBER
-            setSingleLine()
-        }
-        row.addView(et, LinearLayout.LayoutParams(px(120), ViewGroup.LayoutParams.WRAP_CONTENT))
-        parent.addView(row)
-        return et
-    }
-
-    private fun check(parent: LinearLayout, label: String, value: Boolean): CheckBox {
-        val cb = CheckBox(this).apply { text = label; isChecked = value; textSize = 15f }
-        parent.addView(cb)
-        return cb
-    }
 
     companion object {
         private const val REQ_CAPTURE = 1001
