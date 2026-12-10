@@ -3,6 +3,7 @@ package com.xkv7.nyanko
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -152,6 +153,25 @@ class Capture(
             val copy = view.clone()
             view.release()
             val bmp = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888)
+            Utils.matToBitmap(copy, bmp)
+            copy.release()
+            return bmp
+        }
+    }
+
+    /** 원본 해상도 컬러 일부 잘라내기 (녹화 시 버튼 주변 이미지) */
+    fun crop(r: Rect): Bitmap? {
+        synchronized(lock) {
+            val m = rgba ?: return null
+            if (!hasFrame) return null
+            val l = r.left.coerceIn(0, frameW - 1)
+            val t = r.top.coerceIn(0, frameH - 1)
+            val rr = r.right.coerceIn(l + 1, frameW)
+            val bb = r.bottom.coerceIn(t + 1, frameH)
+            val view = m.submat(t, bb, l, rr)
+            val copy = view.clone()
+            view.release()
+            val bmp = Bitmap.createBitmap(rr - l, bb - t, Bitmap.Config.ARGB_8888)
             Utils.matToBitmap(copy, bmp)
             copy.release()
             return bmp

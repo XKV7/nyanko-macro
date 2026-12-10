@@ -24,7 +24,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.opencv.android.OpenCVLoader
-import java.io.File
 
 class MainActivity : Activity() {
 
@@ -35,11 +34,7 @@ class MainActivity : Activity() {
     private lateinit var etInterval: EditText
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
-    private lateinit var cbWorker: CheckBox
-    private lateinit var cbCannon: CheckBox
-    private lateinit var cbLose: CheckBox
     private lateinit var cbEmpty: CheckBox
-    private val slotChecks = ArrayList<CheckBox>()
     private val dp by lazy { resources.displayMetrics.density }
 
     private fun px(v: Int) = (v * dp).toInt()
@@ -101,44 +96,31 @@ class MainActivity : Activity() {
         tvPerm = small("").also { root.addView(it) }
         root.addView(small("접근성이 회색으로 막혀 있으면: '제한된 설정 허용' → 오른쪽 위 ⋮ → 제한된 설정 허용 후 다시 켜기"))
 
-        // 2. 설정
-        root.addView(header("2. 설정"))
+        // 2. 사용법
+        root.addView(header("2. 사용법"))
+        root.addView(small(
+            "① 매크로 시작 → '전체 화면' 녹화 허용 → 냥코에서 반복할 스테이지가 보이는 화면으로 가기\n" +
+            "② 떠있는 패널의 ⏺ → 평소처럼 한 판 플레이\n" +
+            "     • 스테이지 → 공격 개시 누르고, 전투가 시작되면 위쪽 [⚔ 전투 시작]\n" +
+            "     • 전투 중엔 평소처럼 슬롯·일꾼·대포를 누르기 (누른 곳을 기억해서 연타함)\n" +
+            "     • 이기면 [⚔ 전투 끝] → 결과창 버튼들 누르고 스테이지 화면으로 돌아오면 [■ 저장]\n" +
+            "③ ▶ 누르면 그 한 판을 계속 반복  (⏸ 정지, ✕ 종료)\n\n" +
+            "• 녹화는 한 번만 하면 저장돼. 다른 스테이지를 돌릴 때만 다시 녹화하면 돼.\n" +
+            "• 녹화 중엔 탭만 기록돼 (드래그·스크롤 X). 잘못 누르면 [↩]로 취소."
+        ))
+
+        // 3. 설정
+        root.addView(header("3. 설정"))
         etRepeat = field(root, "반복 횟수 (0 = 무한)", prefs.repeat.toString(), false)
-        etInterval = field(root, "출격 간격 (초)", prefs.slotInterval.toString(), true)
+        etInterval = field(root, "전투 연타 간격 (초)", prefs.tapInterval.toString(), true)
         etThr = field(root, "인식 정확도 (0.6~0.95)", prefs.threshold.toString(), true)
         etTimeout = field(root, "전투 제한 시간 (초)", prefs.battleTimeout.toString(), false)
+        cbEmpty = check(root, "결과창에서 막히면 화면 가운데 탭", prefs.tapEmpty)
 
-        root.addView(small("사용할 슬롯 (6~10은 2번째 줄, '줄 전환' 좌표 필요)"))
-        for (r in 0 until 2) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 5) {
-                val i = r * 5 + c
-                val cb = CheckBox(this).apply { text = "${i + 1}"; isChecked = prefs.slotOn(i) }
-                slotChecks.add(cb)
-                row.addView(cb, LinearLayout.LayoutParams(px(72), ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-            root.addView(row)
-        }
-        cbWorker = check(root, "일꾼 레벨업 자동", prefs.useWorker)
-        cbCannon = check(root, "냥코 대포 자동", prefs.useCannon)
-        cbLose = check(root, "패배하면 정지", prefs.stopOnLose)
-        cbEmpty = check(root, "결과창에서 버튼 없으면 화면 가운데 탭", prefs.tapEmpty)
-
-        // 3. 사용법
-        root.addView(header("3. 사용법"))
-        root.addView(small(
-            "① 매크로 시작 → '전체 화면' 녹화 허용 → 냥코 실행\n" +
-            "② 📷 : 화면을 찍고 버튼을 드래그로 감싸서 이름 지정\n" +
-            "     필수 = 스테이지, 공격 개시, 승리  /  권장 = 패배, 결과버튼(OK 등)\n" +
-            "③ 📍 : 전투 화면에서 일꾼 → 대포 → 슬롯1~5 → 줄 전환 순서로 탭\n" +
-            "④ ▶ : 스테이지가 보이는 화면에서 누르면 자동 반복  (⏸ = 정지, ✕ = 종료)\n\n" +
-            "팁: 숫자·배경이 바뀌지 않는 글자/아이콘만 작게 감싸야 잘 인식돼.\n" +
-            "     패널은 ⠿ 를 잡고 끌어서 게임 버튼을 가리지 않는 곳에 둬."
-        ))
-        root.addView(btn("등록한 이미지·좌표 전부 지우기") {
-            prefs.clearRegistered()
+        root.addView(btn("녹화 지우기") {
+            RecStore.clear(this)
             refresh()
-            toast("초기화했어")
+            toast("녹화를 지웠어")
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
@@ -164,11 +146,10 @@ class MainActivity : Activity() {
         val acc = accOn()
         val ovl = Settings.canDrawOverlays(this)
         tvPerm.text = "${if (acc) "✅" else "❌"} 접근성     ${if (ovl) "✅" else "❌"} 다른 앱 위에 표시"
-        val tpl = TEMPLATES.joinToString("  ") { (k, l) ->
-            (if (File(filesDir, "tpl/$k.png").exists()) "✅" else "▫️") + l
-        }
-        val pts = POINTS.joinToString("  ") { (k, l) -> (if (prefs.point(k) != null) "✅" else "▫️") + l }
-        tvReg.text = "이미지: $tpl\n좌표: $pts" + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
+        val steps = RecStore.load(this)
+        val rec = if (steps.isEmpty()) "▫️ 녹화 없음 — 시작 후 ⏺로 한 판 녹화해줘"
+        else "✅ 녹화됨: ${steps.size}단계 (전투 ${steps.count { it.battle }}번, 전투 중 누른 곳 ${steps.sumOf { it.points.size }}개)"
+        tvReg.text = rec + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
     }
 
     private fun accOn(): Boolean {
@@ -179,13 +160,9 @@ class MainActivity : Activity() {
 
     private fun save() {
         prefs.repeat = etRepeat.text.toString().toIntOrNull()?.coerceAtLeast(0) ?: 0
-        prefs.slotInterval = (etInterval.text.toString().toFloatOrNull() ?: 1f).coerceIn(0.15f, 30f)
-        prefs.threshold = (etThr.text.toString().toFloatOrNull() ?: 0.8f).coerceIn(0.5f, 0.99f)
+        prefs.tapInterval = (etInterval.text.toString().toFloatOrNull() ?: 0.8f).coerceIn(0.1f, 30f)
+        prefs.threshold = (etThr.text.toString().toFloatOrNull() ?: 0.78f).coerceIn(0.5f, 0.99f)
         prefs.battleTimeout = (etTimeout.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
-        slotChecks.forEachIndexed { i, cb -> prefs.setSlotOn(i, cb.isChecked) }
-        prefs.useWorker = cbWorker.isChecked
-        prefs.useCannon = cbCannon.isChecked
-        prefs.stopOnLose = cbLose.isChecked
         prefs.tapEmpty = cbEmpty.isChecked
     }
 

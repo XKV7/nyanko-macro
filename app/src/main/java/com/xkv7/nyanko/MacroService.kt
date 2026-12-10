@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
@@ -24,10 +23,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,13 +37,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.opencv.android.OpenCVLoader
-import java.io.FileOutputStream
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
- * 떠있는 버튼 + 화면 캡처 + 매크로 엔진.
+ * 떠있는 패널 + 화면 캡처 + 녹화기 + 재생 엔진.
  */
 class MacroService : Service() {
 
@@ -57,7 +58,6 @@ class MacroService : Service() {
 
     private lateinit var wm: WindowManager
     private lateinit var prefs: Prefs
-    private lateinit var matcher: Matcher
     private var capture: Capture? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
@@ -68,6 +68,12 @@ class MacroService : Service() {
     private var fullView: View? = null
     private val dp by lazy { resources.displayMetrics.density }
 
+    // 녹화 상태
+    private val recSteps = ArrayList<RecStep>()
+    private val recPatches = ArrayList<Bitmap?>()
+    private var recBattle: MutableList<Point>? = null
+    private val recMutex = Mutex()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -76,7 +82,6 @@ class MacroService : Service() {
         OpenCVLoader.initLocal()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)
-        matcher = Matcher(this, prefs)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -186,32 +191,41 @@ class MacroService : Service() {
         setOnClickListener { onClick() }
     }
 
-    private fun chip(text: String, onClick: () -> Unit) = TextView(this).apply {
+    private fun chip(text: String, color: Int = 0xFF3A3A3A.toInt(), onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         textSize = 14f
         setTextColor(Color.WHITE)
-        setPadding(px(14), px(10), px(14), px(10))
-        background = GradientDrawable().apply { setColor(0xFF3A3A3A.toInt()); cornerRadius = 8 * dp }
+        setPadding(px(12), px(9), px(12), px(9))
+        background = GradientDrawable().apply { setColor(color); cornerRadius = 8 * dp }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(px(4), px(4), px(4), px(4)) }
+        ).apply { setMargins(px(3), px(3), px(3), px(3)) }
         setOnClickListener { onClick() }
     }
 
-    private fun barText(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 14f
-        setTextColor(Color.rgb(255, 213, 79))
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dragHandle(onMove: (Float, Float) -> Unit) = TextView(this).apply {
+        text = "⠿"
+        textSize = 18f
+        gravity = Gravity.CENTER
+        setTextColor(0xFFAAAAAA.toInt())
         setPadding(px(10), 0, px(10), 0)
-        gravity = Gravity.CENTER_VERTICAL
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        var sx = 0f
+        var sy = 0f
+        setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY }
+                MotionEvent.ACTION_MOVE -> {
+                    onMove(e.rawX - sx, e.rawY - sy)
+                    sx = e.rawX; sy = e.rawY
+                }
+            }
+            true
+        }
     }
 
     // ───────────── 떠있는 패널 ─────────────
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun showPanel() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -219,48 +233,27 @@ class MacroService : Service() {
             background = GradientDrawable().apply { setColor(0xE61E1E1E.toInt()); cornerRadius = 14 * dp }
             setPadding(px(2), px(2), px(2), px(6))
         }
-        val handle = TextView(this).apply {
-            text = "⠿"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(0xFFAAAAAA.toInt())
-            layoutParams = LinearLayout.LayoutParams(px(48), px(28))
-        }
-        runView = icon("▶") { toggleRun() }
-        statusView = TextView(this).apply {
-            text = "대기"
-            textSize = 10f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        root.addView(handle)
-        root.addView(runView)
-        root.addView(icon("📷") { openEditor() })
-        root.addView(icon("📍") { openPicker() })
-        root.addView(icon("⚙") { openApp() })
-        root.addView(icon("✕") { stopAll() })
-        root.addView(statusView)
-
         val lp = overlayLp(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = px(60) }
 
-        handle.setOnTouchListener(object : View.OnTouchListener {
-            var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-            override fun onTouch(v: View, e: MotionEvent): Boolean {
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
-                    MotionEvent.ACTION_MOVE -> {
-                        lp.x = ox + (e.rawX - sx).toInt()
-                        lp.y = oy + (e.rawY - sy).toInt()
-                        wm.updateViewLayout(root, lp)
-                    }
-                }
-                return true
-            }
-        })
+        root.addView(dragHandle { dx, dy ->
+            lp.x += dx.toInt(); lp.y += dy.toInt(); wm.updateViewLayout(root, lp)
+        }.apply { layoutParams = LinearLayout.LayoutParams(px(48), px(28)) })
+        runView = icon("▶") { toggleRun() }
+        root.addView(runView)
+        root.addView(icon("⏺") { startRecording() })
+        root.addView(icon("⚙") { openApp() })
+        root.addView(icon("✕") { stopAll() })
+        statusView = TextView(this).apply {
+            text = if (RecStore.load(this@MacroService).isEmpty()) "⏺로\n녹화부터" else "준비됨"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        root.addView(statusView)
         wm.addView(root, lp)
         panel = root
     }
@@ -271,7 +264,171 @@ class MacroService : Service() {
 
     private suspend fun status(s: String) = withContext(Dispatchers.Main) { statusView?.text = s }
 
-    // ───────────── 실행/정지 ─────────────
+    private fun closeFull() {
+        fullView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        fullView = null
+        panel?.visibility = View.VISIBLE
+    }
+
+    // ───────────── ⏺ 녹화 ─────────────
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun startRecording() {
+        if (job?.isActive == true) {
+            toast("⏸ 정지한 뒤에 해줘"); return
+        }
+        val cap = capture ?: return
+        if (TapService.instance == null) {
+            toast("접근성 권한(냥코 매크로)을 켜줘"); return
+        }
+        closeFull()
+        recSteps.clear()
+        recPatches.clear()
+        recBattle = null
+
+        val root = FrameLayout(this)
+        val lp = fullLp()
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { setColor(0xE6000000.toInt()); cornerRadius = 10 * dp }
+            setPadding(px(2), px(2), px(6), px(2))
+        }
+        val info = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(255, 213, 79))
+            setPadding(px(6), 0, px(6), 0)
+        }
+        val btnBattle = chip("⚔ 전투 시작", 0xFFC62828.toInt()) {}
+        val upd: () -> Unit = {
+            val b = recBattle
+            info.text = if (b != null) "⚔ 전투 녹화 · 누른 곳 ${b.size}개" else "⏺ 녹화 중 · ${recSteps.size}단계"
+            btnBattle.text = if (b != null) "⚔ 전투 끝" else "⚔ 전투 시작"
+        }
+        btnBattle.setOnClickListener {
+            if (recBattle == null) recBattle = ArrayList() else finishBattle()
+            upd()
+        }
+        val barLp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply { topMargin = px(8) }
+
+        bar.addView(dragHandle { dx, dy ->
+            bar.translationX += dx; bar.translationY += dy
+        })
+        bar.addView(info)
+        bar.addView(btnBattle)
+        bar.addView(chip("↩") {
+            val b = recBattle
+            if (b != null) {
+                if (b.isNotEmpty()) b.removeAt(b.size - 1)
+            } else if (recSteps.isNotEmpty()) {
+                recSteps.removeAt(recSteps.size - 1)
+                recPatches.removeAt(recPatches.size - 1)
+            }
+            upd()
+        })
+        bar.addView(chip("■ 저장", 0xFF2E7D32.toInt()) {
+            finishBattle()
+            if (recSteps.none { !it.battle }) {
+                toast("버튼을 하나 이상 눌러서 녹화해줘")
+                upd()
+            } else {
+                RecStore.save(this, recSteps, recPatches)
+                val battles = recSteps.count { it.battle }
+                toast("저장! ${recSteps.size}단계" + if (battles == 0) " (⚔ 전투 표시 없음)" else "")
+                val cnt = recSteps.size
+                scope.launch { status("준비됨\n${cnt}단계") }
+                closeFull()
+            }
+        })
+        bar.addView(chip("✕") { closeFull() })
+        root.addView(bar, barLp)
+
+        // 화면 아무 데나 탭 → 기록 후 게임에 그대로 전달
+        var downX = 0f
+        var downY = 0f
+        root.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY }
+                MotionEvent.ACTION_UP -> {
+                    val x = e.rawX
+                    val y = e.rawY
+                    if (hypot(x - downX, y - downY) < 30 * dp) {
+                        scope.launch { recordTap(root, lp, x, y, upd) }
+                    }
+                }
+            }
+            true
+        }
+
+        upd()
+        scope.launch(Dispatchers.Default) { cap.grab() }
+        panel?.visibility = View.GONE
+        wm.addView(root, lp)
+        fullView = root
+        toast("평소처럼 한 판 해줘. 전투 들어가면 ⚔ 전투 시작!")
+    }
+
+    private fun finishBattle() {
+        recBattle?.let {
+            recSteps.add(RecStep(true, points = it.toList()))
+            recPatches.add(null)
+        }
+        recBattle = null
+    }
+
+    private suspend fun recordTap(root: View, lp: WindowManager.LayoutParams, x: Float, y: Float, upd: () -> Unit) {
+        recMutex.withLock {
+            val cap = capture ?: return@withLock
+            val b = recBattle
+            if (b != null) {
+                val p = Point(x.toInt(), y.toInt())
+                if (b.none { hypot((it.x - p.x).toFloat(), (it.y - p.y).toFloat()) < 36 * dp }) b.add(p)
+            } else {
+                val res = withContext(Dispatchers.Default) {
+                    cap.grab()
+                    val w = cap.width
+                    val h = cap.height
+                    val side = (maxOf(w, h) * 0.07).toInt().coerceAtMost(minOf(w, h))
+                    val l = (x.toInt() - side / 2).coerceIn(0, w - side)
+                    val t = (y.toInt() - side / 2).coerceIn(0, h - side)
+                    val r = Rect(l, t, l + side, t + side)
+                    Pair(r, cap.crop(r))
+                }
+                val r = res.first
+                val bmp = res.second
+                if (bmp != null) {
+                    recSteps.add(RecStep(false, r, x.toInt() - r.centerX(), y.toInt() - r.centerY()))
+                    recPatches.add(bmp)
+                }
+            }
+            upd()
+            passTap(root, lp, x, y)
+        }
+    }
+
+    /** 녹화 화면을 잠깐 통과 가능하게 만들고 게임에 탭 전달 */
+    private suspend fun passTap(root: View, lp: WindowManager.LayoutParams, x: Float, y: Float) {
+        if (fullView !== root) return
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        try {
+            wm.updateViewLayout(root, lp)
+        } catch (_: Exception) {
+            return
+        }
+        delay(80)
+        TapService.instance?.tap(x, y)
+        delay(60)
+        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        if (fullView === root) {
+            try { wm.updateViewLayout(root, lp) } catch (_: Exception) {}
+        }
+    }
+
+    // ───────────── ▶ 재생 ─────────────
 
     private fun toggleRun() {
         if (job?.isActive == true) {
@@ -281,304 +438,130 @@ class MacroService : Service() {
         if (TapService.instance == null) {
             toast("접근성 권한(냥코 매크로)을 켜줘"); return
         }
-        val missing = listOf("stage", "attack", "win").filter { !matcher.has(it) }
-        if (missing.isNotEmpty()) {
-            val names = TEMPLATES.filter { it.first in missing }.joinToString { it.second }
-            toast("📷로 먼저 등록해줘: $names"); return
-        }
-        if (prefs.point("s0") == null) {
-            toast("📍로 슬롯 좌표를 먼저 찍어줘"); return
+        if (RecStore.load(this).isEmpty()) {
+            toast("⏺로 한 판 녹화부터 해줘"); return
         }
         runView?.text = "⏸"
         job = scope.launch(Dispatchers.Default) {
+            val matcher = Matcher()
             try {
-                engine()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                engine(matcher)
+            } catch (e: CancellationException) {
                 withContext(NonCancellable) { status("정지됨") }
             } catch (e: Exception) {
                 withContext(NonCancellable) { status("오류\n${e.message?.take(30)}") }
             } finally {
+                matcher.release()
                 withContext(NonCancellable + Dispatchers.Main) { runView?.text = "▶" }
             }
         }
     }
 
     /**
-     * 화면 상태 기반 엔진:
-     *  결과버튼 → 탭 / 승리·패배 → 기록 / 공격개시 → 탭 후 전투 / 스테이지 → 탭 (목표 횟수면 종료)
-     *  전투 중엔 승패 화면이 뜰 때까지 슬롯·일꾼·대포 연타
+     * 녹화 재생.
+     * - 일반 단계: 지금 단계부터 순서대로 화면에 보이는 녹화 이미지를 찾아서 탭 (팝업 등으로 건너뛰어도 따라감)
+     * - 전투 단계: 다음 단계 이미지가 보일 때까지 전투 중 누른 곳들을 연타
      */
-    private suspend fun engine() {
+    private suspend fun engine(matcher: Matcher) {
         val cap = capture ?: return
         val tapper = TapService.instance ?: return
+        val steps = RecStore.load(this)
+        val n = steps.size
+        if (n == 0) return
         val thr = prefs.threshold.toDouble()
         val repeat = prefs.repeat
-        val slotIv = (prefs.slotInterval * 1000).toLong().coerceAtLeast(150)
+        val iv = (prefs.tapInterval * 1000).toLong().coerceAtLeast(100)
         val timeout = prefs.battleTimeout * 1000L
-        val slots = (0 until 10).filter { prefs.slotOn(it) }
-        val slotPts = (0 until 5).map { prefs.point("s$it") }
-        val worker = if (prefs.useWorker) prefs.point("worker") else null
-        val cannon = if (prefs.useCannon) prefs.point("cannon") else null
-        val swap = prefs.point("swap")
-        val resultKeys = listOf("r1", "r2", "r3").filter { matcher.has(it) }
-        val hasLose = matcher.has("lose")
-        val hasSpeed = matcher.has("speed")
+        val tapEmpty = prefs.tapEmpty
 
+        var idx = 0
         var done = 0
-        var wins = 0
-        var loses = 0
-        var inBattle = false
-        var battleStart = 0L
-        var speedPending = false
-        var afterResult = false
-        var row = 1
-        var lastSeen = SystemClock.uptimeMillis()
-        val lastTap = LongArray(12)
+        var lastAct = SystemClock.uptimeMillis()
+        var afterBattle = false
 
         suspend fun tap(x: Float, y: Float) {
             tapper.tap(x + Random.nextInt(-3, 4), y + Random.nextInt(-3, 4))
         }
-        suspend fun tapPt(p: Point) = tap(p.x.toFloat(), p.y.toFloat())
-        fun find(key: String) = matcher.find(cap, key, thr)
-        fun score() = "승$wins 패$loses"
+        fun find(i: Int): Matcher.Hit? {
+            val s = steps[i]
+            if (s.battle) return null
+            return matcher.find(cap, RecStore.tplFile(this, i), s.rect, thr)
+        }
+        fun order(from: Int) = (0 until n).map { (from + it) % n }
 
         status("시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) {
                 delay(100); continue
             }
+            val step = steps[idx]
+
+            // ── 전투 ──
+            if (step.battle) {
+                status("⚔ ${done + 1}회차")
+                val start = SystemClock.uptimeMillis()
+                val last = LongArray(step.points.size)
+                var next = -1
+                var checkAt = 0L
+                while (currentCoroutineContext().isActive) {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - start > timeout) break
+                    if (now >= checkAt) {
+                        cap.grab()
+                        next = order(idx + 1).firstOrNull { find(it) != null } ?: -1
+                        if (next >= 0) break
+                        checkAt = now + 300
+                    }
+                    for (i in step.points.indices) {
+                        if (now - last[i] >= iv) {
+                            val p = step.points[i]
+                            tap(p.x.toFloat(), p.y.toFloat())
+                            last[i] = now
+                        }
+                    }
+                    delay(60)
+                }
+                done++
+                afterBattle = true
+                lastAct = SystemClock.uptimeMillis()
+                status("${done}회 완료" + if (repeat > 0) "\n/ $repeat" else "")
+                idx = if (next >= 0) next else (idx + 1) % n
+                continue
+            }
+
+            // ── 일반 단계 ──
             val now = SystemClock.uptimeMillis()
-
-            // ── 전투 중 ──
-            if (inBattle) {
-                val result = when {
-                    find("win") != null -> "win"
-                    hasLose && find("lose") != null -> "lose"
-                    else -> null
-                }
-                if (result != null) {
-                    inBattle = false
-                    afterResult = true
-                    done++
-                    if (result == "win") wins++ else loses++
-                    lastSeen = now
-                    status("${done}회 완료\n${score()}")
-                    if (result == "lose" && prefs.stopOnLose) {
-                        status("패배 → 정지\n${score()}"); return
-                    }
-                    delay(1000); continue
-                }
-                if (now - battleStart > timeout) {
-                    inBattle = false
-                    afterResult = true
-                    lastSeen = now
-                    status("전투 시간초과"); continue
-                }
-                if (speedPending && now - battleStart > 800) {
-                    val sp = find("speed")
-                    if (sp != null) {
-                        tap(sp.x, sp.y); speedPending = false
-                    } else if (now - battleStart > 5000) {
-                        speedPending = false
-                    }
-                }
-                if (worker != null && now - lastTap[10] >= 2500) {
-                    tapPt(worker); lastTap[10] = now
-                }
-                if (cannon != null && now - lastTap[11] >= 1500) {
-                    tapPt(cannon); lastTap[11] = now
-                }
-                for (i in slots) {
-                    val p = slotPts[i % 5] ?: continue
-                    if (now - lastTap[i] < slotIv) continue
-                    val need = if (i < 5) 1 else 2
-                    if (need != row) {
-                        if (swap == null) continue
-                        tapPt(swap); delay(200); row = need
-                    }
-                    tapPt(p); lastTap[i] = now
-                }
-                delay(100); continue
+            var found = -1
+            var hit: Matcher.Hit? = null
+            // 방금 누른 화면이 아직 남아있을 수 있으니, 이전 단계로 되돌아가는 건 4초 지난 뒤에만
+            val allowBack = now - lastAct > 4000
+            for (i in order(idx)) {
+                if (i < idx && !allowBack) continue
+                val h = find(i) ?: continue
+                found = i
+                hit = h
+                break
             }
-
-            // ── 전투 밖 ──
-            val btn = resultKeys.firstNotNullOfOrNull { find(it) }
-            if (btn != null) {
-                tap(btn.x, btn.y); lastSeen = now
-                delay(700); continue
-            }
-            if (find("win") != null || (hasLose && find("lose") != null)) {
-                afterResult = true
-                lastSeen = now
-                if (prefs.tapEmpty) tap(cap.width / 2f, cap.height / 2f)
-                delay(800); continue
-            }
-            val atk = find("attack")
-            if (atk != null) {
-                tap(atk.x, atk.y)
-                inBattle = true
-                battleStart = SystemClock.uptimeMillis()
-                speedPending = hasSpeed
-                row = 1
-                lastTap.fill(0)
-                lastSeen = now
-                status("⚔ ${done + 1}회차\n${score()}")
-                delay(1500); continue
-            }
-            val stage = find("stage")
-            if (stage != null) {
-                if (repeat > 0 && done >= repeat) {
-                    status("✅ ${done}회 끝\n${score()}"); return
+            if (found >= 0 && hit != null) {
+                if (found == 0 && repeat > 0 && done >= repeat) {
+                    status("✅ ${done}회 끝"); return
                 }
-                tap(stage.x, stage.y)
-                afterResult = false
-                lastSeen = now
-                delay(1200); continue
+                val s = steps[found]
+                tap(hit.x + s.dx, hit.y + s.dy)
+                if (found == 0) afterBattle = false
+                idx = (found + 1) % n
+                lastAct = now
+                delay(900)
+                continue
             }
-            if (afterResult && prefs.tapEmpty && now - lastSeen > 2000) {
+            if (afterBattle && tapEmpty && now - lastAct > 2500) {
                 tap(cap.width / 2f, cap.height / 2f)
-                lastSeen = now
+                lastAct = now
             }
-            if (now - lastSeen > 60_000) {
+            if (now - lastAct > 60_000) {
                 status("1분간 화면\n인식 실패"); return
             }
             delay(250)
         }
-    }
-
-    // ───────────── 📷 템플릿 등록 ─────────────
-
-    private fun openEditor() {
-        if (job?.isActive == true) {
-            toast("⏸ 정지한 뒤에 해줘"); return
-        }
-        val cap = capture ?: return
-        panel?.visibility = View.GONE
-        scope.launch {
-            delay(400)
-            val bmp = withContext(Dispatchers.Default) {
-                cap.grab()
-                cap.snapshot()
-            }
-            if (bmp == null) {
-                panel?.visibility = View.VISIBLE
-                toast("화면을 못 가져왔어. 다시 눌러줘")
-                return@launch
-            }
-            showEditor(bmp)
-        }
-    }
-
-    private fun showEditor(bmp: Bitmap) {
-        closeFull()
-        val root = FrameLayout(this)
-        val sel = SelectView(this, bmp)
-        root.addView(sel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xE6000000.toInt())
-            setPadding(px(4), px(2), px(4), px(2))
-        }
-        val scroll = HorizontalScrollView(this).apply { addView(bar) }
-        val barLp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
-        )
-        root.addView(scroll, barLp)
-
-        bar.addView(barText("드래그로 감싸고 → 이름 선택"))
-        for ((key, label) in TEMPLATES) {
-            bar.addView(chip(if (matcher.has(key)) "$label ✓" else label) {
-                val r = sel.selection
-                if (r == null) {
-                    toast("먼저 드래그로 영역을 선택해줘")
-                } else {
-                    saveTemplate(key, bmp, r)
-                    toast("'$label' 저장됨")
-                    closeFull()
-                }
-            })
-        }
-        bar.addView(chip("↕") {
-            barLp.gravity = if (barLp.gravity == Gravity.TOP) Gravity.BOTTOM else Gravity.TOP
-            scroll.layoutParams = barLp
-        })
-        bar.addView(chip("닫기") { closeFull() })
-
-        panel?.visibility = View.GONE
-        wm.addView(root, fullLp())
-        fullView = root
-    }
-
-    private fun saveTemplate(key: String, bmp: Bitmap, r: Rect) {
-        val l = r.left.coerceIn(0, bmp.width - 2)
-        val t = r.top.coerceIn(0, bmp.height - 2)
-        val rr = r.right.coerceIn(l + 1, bmp.width)
-        val bb = r.bottom.coerceIn(t + 1, bmp.height)
-        val crop = Bitmap.createBitmap(bmp, l, t, rr - l, bb - t)
-        val f = matcher.file(key)
-        f.parentFile?.mkdirs()
-        FileOutputStream(f).use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        prefs.setRect(key, Rect(l, t, rr, bb))
-        matcher.invalidate(key)
-    }
-
-    // ───────────── 📍 좌표 찍기 ─────────────
-
-    private fun openPicker() {
-        if (job?.isActive == true) {
-            toast("⏸ 정지한 뒤에 해줘"); return
-        }
-        closeFull()
-        val root = FrameLayout(this)
-        val view = SelectView(this, null)
-        for ((k, label) in POINTS) {
-            prefs.point(k)?.let { view.marks[k] = label to PointF(it.x.toFloat(), it.y.toFloat()) }
-        }
-        root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xE6000000.toInt())
-            setPadding(px(4), px(2), px(4), px(2))
-        }
-        val info = barText("")
-        var idx = 0
-        fun refresh() {
-            if (idx >= POINTS.size) {
-                toast("좌표 저장 완료")
-                closeFull()
-            } else {
-                info.text = "${POINTS[idx].second} 위치를 탭  (${idx + 1}/${POINTS.size})"
-            }
-        }
-        view.onTap = { x, y ->
-            if (idx < POINTS.size) {
-                val (k, label) = POINTS[idx]
-                prefs.setPoint(k, Point(x.toInt(), y.toInt()))
-                view.marks[k] = label to PointF(x, y)
-                view.invalidate()
-                idx++
-                refresh()
-            }
-        }
-        bar.addView(info)
-        bar.addView(chip("건너뛰기") { idx++; refresh() })
-        bar.addView(chip("끝내기") { closeFull() })
-        root.addView(
-            HorizontalScrollView(this).apply { addView(bar) },
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
-        )
-        refresh()
-
-        panel?.visibility = View.GONE
-        wm.addView(root, fullLp())
-        fullView = root
-    }
-
-    private fun closeFull() {
-        fullView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        fullView = null
-        panel?.visibility = View.VISIBLE
     }
 }
