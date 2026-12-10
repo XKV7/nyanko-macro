@@ -540,12 +540,133 @@ class MacroService : Service() {
         }
         fun order(from: Int) = (0 until n).map { (from + it) % n }
 
+        // ── 🧠 학습 모드: 화면을 읽고 AI 전략으로 전투 → 결과로 전략을 스스로 개선 ──
+        val learner = if (prefs.learnMode && firstBattle >= 0) Learner(this@MacroService) else null
+        fun asset(name: String) = java.io.File(filesDir, name).also { f ->
+            if (!f.exists()) assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
+        }
+        val levelFile = asset("battle_level.png")
+        val cannonFile = asset("cannon_ok.png")
+        // 기준 화면(1920x1200) 슬롯 중심
+        val slotX = intArrayOf(461, 705, 949, 1192, 1436)
+        val slotY = intArrayOf(922, 1100)
+        val maxBright = FloatArray(11) // 0~9 슬롯, 10 일꾼 — 지금까지 본 가장 밝은 값 (= 준비된 상태)
+        var pending = false
+        var pendingSec = 0
+        fun brightness(x0: Int, y0: Int, x1: Int, y1: Int): Float {
+            val g = cap.gray
+            val sc = cap.scale
+            val r = org.opencv.core.Rect(
+                (rx(x0) * sc).toInt(), (ry(y0) * sc).toInt(),
+                ((rx(x1) - rx(x0)) * sc).toInt().coerceAtLeast(1), ((ry(y1) - ry(y0)) * sc).toInt().coerceAtLeast(1)
+            )
+            if (g.empty() || r.x + r.width > g.cols() || r.y + r.height > g.rows()) return 0f
+            val sub = g.submat(r)
+            val m = org.opencv.core.Core.mean(sub).`val`[0].toFloat()
+            sub.release()
+            return m
+        }
+        // 못 내는 슬롯은 약 0.6배로 어두워짐 → 최대 밝기의 0.8배 이상이면 준비됨
+        fun isReady(k: Int, b: Float): Boolean {
+            if (b > maxBright[k]) maxBright[k] = b
+            return b >= maxBright[k] * 0.8f
+        }
+        fun slotReady(i: Int): Boolean {
+            val c = slotX[i % 5]
+            val y0 = if (i < 5) 853 else 1030
+            return isReady(i, brightness(c - 93, y0, c + 93, y0 + 85))
+        }
+        fun workerReady() = isReady(10, brightness(0, 1010, 260, 1140))
+        fun refRect(x0: Int, y0: Int, x1: Int, y1: Int) =
+            Rect(rx(x0).toInt(), ry(y0).toInt(), rx(x1).toInt(), ry(y1).toInt())
+        fun inBattleUi() =
+            matcher.find(cap, levelFile, refRect(6, 955, 132, 1008), 0.7, cap.height / 1200.0, true) != null
+        fun cannonOk() =
+            matcher.find(cap, cannonFile, refRect(1678, 1108, 1912, 1172), 0.7, cap.height / 1200.0, true) != null
+        suspend fun resolve(result: String) {
+            val l = learner ?: return
+            if (!pending) return
+            pending = false
+            l.report(result, pendingSec)
+            val mark = when (result) { "win" -> "🟢 승리"; "timeout" -> "🟡 시간초과"; else -> "🔴 패배" }
+            status("🧠 G${l.gen} $mark\n최근승률 ${(l.recentWinRate() * 100).toInt()}%")
+        }
+
         status("시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) {
                 delay(100); continue
             }
             val step = steps[idx]
+
+            // ── 🧠 AI 전투 (학습 모드) ──
+            if (step.battle && learner != null) {
+                val g = learner.next()
+                status("🧠 G${learner.gen + 1} 전투 중\n최근승률 ${(learner.recentWinRate() * 100).toInt()}%")
+                val start = SystemClock.uptimeMillis()
+                val lastT = LongArray(10)
+                var lastW = 0L
+                var workerUps = 0
+                var okSince = 0L
+                var miss = 0
+                var sawUi = false
+                var next = -1
+                var checkAt = 0L
+                var ended = "timeout"
+                while (currentCoroutineContext().isActive) {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - start > timeout) break
+                    cap.grab()
+                    val ui = inBattleUi()
+                    if (ui) {
+                        sawUi = true; miss = 0
+                    } else if (sawUi || now - start > 8000) {
+                        miss++
+                        if (miss >= 6) { ended = "end"; break } // 전투 화면이 사라짐 = 전투 끝
+                    }
+                    if (now >= checkAt) {
+                        next = order(idx + 1).firstOrNull { find(it) != null } ?: -1
+                        if (next >= 0) { ended = "end"; break }
+                        if (now - start > 3000) keep("battle")
+                        aiTick()
+                        checkAt = now + 400
+                    }
+                    if (!ui) { delay(150); continue }
+                    val tSec = (now - start) / 1000f
+                    for (i in 0 until 10) {
+                        if (!g.on[i] || tSec < g.start[i]) continue
+                        if (now - lastT[i] < (g.gap[i] * 1000).toLong()) continue
+                        if (!slotReady(i)) continue
+                        tap(rx(slotX[i % 5]), ry(slotY[i / 5]))
+                        lastT[i] = now
+                    }
+                    if (workerUps < g.workerMax && now - lastW > 1500 && workerReady()) {
+                        tap(rx(130), ry(1100)); workerUps++; lastW = now
+                    }
+                    if (g.cannonDelay >= 0f) {
+                        if (cannonOk()) {
+                            if (okSince == 0L) okSince = now
+                            if (now - okSince >= (g.cannonDelay * 1000).toLong()) {
+                                tap(rx(1790), ry(1110)); okSince = 0L
+                            }
+                        } else okSince = 0L
+                    }
+                    delay(120)
+                }
+                val sec = ((SystemClock.uptimeMillis() - start) / 1000).toInt()
+                done++
+                afterBattle = true
+                lastAct = SystemClock.uptimeMillis()
+                pending = true
+                pendingSec = sec
+                when {
+                    ended == "timeout" -> resolve("timeout")
+                    next > 0 -> resolve("win") // 이긴 뒤 녹화한 결과창이 바로 보임
+                    // 그 외는 다음 화면을 보고 판정
+                }
+                idx = if (next >= 0) next else (idx + 1) % n
+                continue
+            }
 
             // ── 전투 ──
             if (step.battle) {
@@ -600,9 +721,21 @@ class MacroService : Service() {
                 if (found == 0 && repeat > 0 && done >= repeat) {
                     status("✅ ${done}회 끝"); return
                 }
+                // 학습 모드: 전투 뒤 어떤 화면이 나왔는지로 승패 판정
+                if (pending) {
+                    val r = when {
+                        found > firstBattle -> "win"              // 이긴 뒤 녹화한 결과창
+                        found == 0 && progress && centerCleared() -> "win"
+                        else -> "lose"
+                    }
+                    resolve(r)
+                }
                 if (found == 0 && progress) {
                     if (centerCleared()) {
-                        if (stageTries > 0) newClears++
+                        if (stageTries > 0) {
+                            newClears++
+                            learner?.newStage()
+                        }
                         stageTries = 0
                         moveTries++
                         if (moveTries > 4) {

@@ -48,6 +48,8 @@ class MainActivity : Activity() {
     private lateinit var tvAttend: TextView
     private lateinit var cbCollect: CheckBox
     private lateinit var tvAi: TextView
+    private lateinit var cbLearn: CheckBox
+    private lateinit var tvLearn: TextView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var updateChecked = false
     private var pendingUpdate: Updater.Release? = null
@@ -219,6 +221,28 @@ class MainActivity : Activity() {
             "자세한 방법은 '자세한 사용법 (웹)'에 있어."
         ))
 
+        // 6. 스스로 학습
+        root.addView(header("6. 🧠 스스로 학습하는 전투 AI"))
+        cbLearn = check(root, "전투를 AI가 직접 판단 + 결과로 전략을 스스로 개선", prefs.learnMode)
+        tvLearn = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(30, 30, 30))
+            setBackgroundColor(Color.rgb(232, 245, 233))
+            setPadding(px(12), px(10), px(12), px(10))
+        }
+        root.addView(tvLearn)
+        root.addView(btn("학습 기록 초기화") {
+            Learner(this).reset(); refresh(); toast("학습 기록을 지웠어")
+        })
+        root.addView(small(
+            "AI가 보는 것: 슬롯 밝기(낼 수 있는지), 대포 '발사 OK!!', 전투 화면인지\n" +
+            "AI가 정하는 것: 어떤 슬롯을 쓸지, 각 슬롯 출격 간격, 처음 몇 초 기다릴지, 일꾼 레벨업 횟수, 대포 타이밍\n" +
+            "학습 방법: 최고 전략을 조금씩 바꿔가며 전투 → 이기면(빨리 이길수록) 높은 점수 → 더 좋은 전략으로 교체 (진화 전략)\n\n" +
+            "• 녹화는 그대로 필요해 (전투개시 → ⚔ 전투 시작/끝 → 결과창). 전투 중 누른 곳은 학습 모드에선 안 써.\n" +
+            "• 진행 모드와 같이 켜면: 깬 스테이지는 넘어가고, 막히면 그 스테이지에서 학습. 학습할 땐 '최대 도전'을 20~30으로 올려줘.\n" +
+            "• 스테이지 하나에 수십 판 정도 지나면 전략이 눈에 띄게 달라져."
+        ))
+
         setContentView(ScrollView(this).apply { addView(root) })
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -306,6 +330,7 @@ class MainActivity : Activity() {
         val c = Dataset.counts(this)
         tvAi.text = "수집: " + Dataset.CLASSES.joinToString("  ") { "${Dataset.NAMES[it]} ${c[it]}" } +
             "\n모델: " + if (Classifier.has(this)) "✅ 불러옴" else "없음"
+        tvLearn.text = Learner(this).summary()
     }
 
     private fun accOn(): Boolean {
@@ -321,6 +346,7 @@ class MainActivity : Activity() {
         prefs.battleTimeout = (etTimeout.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
         prefs.tapEmpty = cbEmpty.isChecked
         prefs.progressMode = cbProgress.isChecked
+        prefs.learnMode = cbLearn.isChecked
         prefs.maxTries = (etTries.text.toString().toIntOrNull() ?: 3).coerceIn(1, 99)
         prefs.collectData = cbCollect.isChecked
         val t = etAttendTime.text.toString().trim().split(":", ".", " ").mapNotNull { it.toIntOrNull() }

@@ -55,4 +55,10 @@ class Prefs(ctx: Context) {
     var maxTries: Int
         get() = sp.getInt("maxTries", 3)
         set(v) = sp.edit().putInt("maxTries", v).apply()
+
+    // ── 학습 모드 ──
+    /** 전투를 녹화 연타 대신 AI 전략으로, 결과에 따라 전략을 스스로 개선 */
+    var learnMode: Boolean
+        get() = sp.getBoolean("learnMode", false)
+        set(v) = sp.edit().putBoolean("learnMode", v).apply()
 }
