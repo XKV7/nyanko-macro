@@ -4,7 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -26,7 +36,25 @@ class TapService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        scope.cancel()
         super.onDestroy()
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var attendJob: Job? = null
+
+    /** 출석: 게임 로딩 대기 → 타이틀 화면 가운데 탭 → 접속 보상 처리 대기 → 홈 */
+    fun runAttendance() {
+        attendJob?.cancel()
+        attendJob = scope.launch {
+            delay(25_000)
+            val m = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m)
+            tap(m.widthPixels / 2f, m.heightPixels / 2f)
+            delay(30_000)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
     }
 
     suspend fun tap(x: Float, y: Float): Boolean = withTimeoutOrNull(600) {

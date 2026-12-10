@@ -178,6 +178,40 @@ class Capture(
         }
     }
 
+    /** 축소 컬러 프레임 (AI 입력용, RGB) */
+    fun resizedRgb(w: Int, h: Int): Mat? {
+        synchronized(lock) {
+            val m = rgba ?: return null
+            if (!hasFrame) return null
+            val view = m.submat(0, frameH, 0, frameW)
+            val small = Mat()
+            Imgproc.resize(view, small, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            view.release()
+            val rgb = Mat()
+            Imgproc.cvtColor(small, rgb, Imgproc.COLOR_RGBA2RGB)
+            small.release()
+            return rgb
+        }
+    }
+
+    /** 축소 컬러 스크린샷 (학습 데이터 저장용, 가로 320 기준) */
+    fun smallBitmap(targetW: Int = 320): Bitmap? {
+        synchronized(lock) {
+            val m = rgba ?: return null
+            if (!hasFrame) return null
+            val w = targetW
+            val h = (frameH.toDouble() * targetW / frameW).toInt().coerceAtLeast(1)
+            val view = m.submat(0, frameH, 0, frameW)
+            val small = Mat()
+            Imgproc.resize(view, small, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            view.release()
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            Utils.matToBitmap(small, bmp)
+            small.release()
+            return bmp
+        }
+    }
+
     fun release() {
         synchronized(lock) {
             if (released) return

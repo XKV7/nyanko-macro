@@ -25,4 +25,23 @@ class Prefs(ctx: Context) {
     var tapEmpty: Boolean
         get() = sp.getBoolean("tapEmpty", true)
         set(v) = sp.edit().putBoolean("tapEmpty", v).apply()
+
+    // ── 출석 ──
+    var attendOn: Boolean
+        get() = sp.getBoolean("attendOn", false)
+        set(v) = sp.edit().putBoolean("attendOn", v).apply()
+
+    /** 하루 중 분 (예: 9:30 → 570) */
+    var attendMinute: Int
+        get() = sp.getInt("attendMinute", 9 * 60)
+        set(v) = sp.edit().putInt("attendMinute", v).apply()
+
+    var lastAttend: String
+        get() = sp.getString("lastAttend", "") ?: ""
+        set(v) = sp.edit().putString("lastAttend", v).apply()
+
+    // ── AI ──
+    var collectData: Boolean
+        get() = sp.getBoolean("collectData", true)
+        set(v) = sp.edit().putBoolean("collectData", v).apply()
 }

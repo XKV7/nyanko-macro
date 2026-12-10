@@ -41,6 +41,11 @@ class MainActivity : Activity() {
     private lateinit var etTimeout: EditText
     private lateinit var cbEmpty: CheckBox
     private lateinit var tvUpdate: TextView
+    private lateinit var cbAttend: CheckBox
+    private lateinit var etAttendTime: EditText
+    private lateinit var tvAttend: TextView
+    private lateinit var cbCollect: CheckBox
+    private lateinit var tvAi: TextView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var updateChecked = false
     private var pendingUpdate: Updater.Release? = null
@@ -119,7 +124,8 @@ class MainActivity : Activity() {
             "     3. 전투 중엔 평소처럼 슬롯·일꾼·대포 누르기 (누른 곳을 기억해서 연타)\n" +
             "     4. 이기면 [⚔ 전투 끝] → 결과창 버튼들 누르기\n" +
             "     5. 스테이지 화면으로 돌아오면 [■ 저장]\n" +
-            "③ ▶ = 반복 시작 / ⏸ = 정지 / ⚙ = 이 화면 / ✕ = 종료\n\n" +
+            "③ ▶ = 반복 시작 / ⏸ = 정지 / ⚙ = 이 화면 / ✕ = 종료\n" +
+            "④ 출석 자동 받기·AI 화면 인식은 아래 4번·5번에서 설정\n\n" +
             "• 녹화는 저장돼. 다른 스테이지를 돌릴 때만 다시 녹화하면 돼.\n" +
             "• 녹화 중엔 탭만 기록돼 (드래그·스크롤 X). 잘못 누르면 [↩].\n" +
             "• 패널은 ⠿ 를 잡고 끌어서 게임 버튼을 가리지 않는 곳에 둬.\n" +
@@ -146,6 +152,63 @@ class MainActivity : Activity() {
             refresh()
             toast("녹화를 지웠어")
         })
+
+        // 4. 출석 자동 받기
+        root.addView(header("4. 출석 자동 받기"))
+        cbAttend = check(root, "매일 자동으로 냥코 켜서 출석", prefs.attendOn)
+        etAttendTime = field(
+            root, "시간 (24시간, 예 09:00)",
+            String.format(java.util.Locale.KOREA, "%02d:%02d", prefs.attendMinute / 60, prefs.attendMinute % 60),
+            false
+        ).apply { inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME }
+        tvAttend = small("").also { root.addView(it) }
+        root.addView(btn("지금 한 번 테스트") {
+            save()
+            Attendance.run(this)
+        })
+        root.addView(small(
+            "• 정한 시간에 화면을 켜고 냥코 실행 → 타이틀 탭 → 30초 뒤 홈으로 나와.\n" +
+            "• 화면 잠금이 PIN·패턴·지문이면 앱이 못 풀어. 스와이프 잠금이나 '없음'이어야 해.\n" +
+            "• 몇 분 정도 늦게 실행될 수 있어. 첫날엔 보상이 실제로 들어왔는지 확인해줘."
+        ))
+
+        // 5. AI 화면 인식
+        root.addView(header("5. AI 화면 인식 (실험)"))
+        cbCollect = check(root, "▶ 반복 중에 학습용 화면 자동 수집", prefs.collectData)
+        tvAi = small("").also { root.addView(it) }
+        val aiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        aiRow.addView(btn("데이터 내보내기 (zip)") {
+            toast("내보내는 중…")
+            scope.launch {
+                val where = try {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) { Dataset.export(this@MainActivity) }
+                } catch (e: Exception) {
+                    "실패: ${e.message}"
+                }
+                toast(where)
+                tvAi.text = tvAi.text.toString() + "\n📦 $where"
+            }
+        })
+        aiRow.addView(btn("모델 불러오기 (.onnx)") {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            startActivityForResult(i, REQ_MODEL)
+        })
+        root.addView(aiRow)
+        val aiRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        aiRow2.addView(btn("수집 데이터 지우기") {
+            Dataset.clear(this); refresh(); toast("지웠어")
+        })
+        aiRow2.addView(btn("모델 삭제") {
+            Classifier.remove(this); refresh(); toast("모델을 지웠어")
+        })
+        root.addView(aiRow2)
+        root.addView(small(
+            "① ▶ 반복을 돌리면 화면이 '스테이지 선택·출격 준비·전투·결과'로 자동 분류돼서 저장돼.\n" +
+            "② 충분히 모이면 (종류별 200장 이상 권장) 내보내기 → zip을 PC로 옮겨.\n" +
+            "③ PC에서 training/train.py 실행 → model.onnx 생성 → 태블릿으로 옮겨서 '모델 불러오기'.\n" +
+            "④ 매크로 패널 아래에 🧠 로 AI가 판단한 지금 화면이 표시돼.\n" +
+            "자세한 방법은 '자세한 사용법 (웹)'에 있어."
+        ))
 
         setContentView(ScrollView(this).apply { addView(root) })
 
@@ -227,6 +290,13 @@ class MainActivity : Activity() {
         val rec = if (steps.isEmpty()) "▫️ 녹화 없음 — 시작 후 ⏺로 한 판 녹화해줘"
         else "✅ 녹화됨: ${steps.size}단계 (전투 ${steps.count { it.battle }}번, 전투 중 누른 곳 ${steps.sumOf { it.points.size }}개)"
         tvReg.text = rec + if (MacroService.running) "\n🟢 실행 중 — 냥코로 돌아가서 떠있는 버튼을 써" else ""
+        val game = Attendance.findGame(this)
+        tvAttend.text = "예약: ${Attendance.nextText(this)}" +
+            (if (game == null) "  ⚠ 냥코가 설치돼 있지 않음" else "") +
+            (if (prefs.lastAttend.isNotEmpty()) "\n마지막: ${prefs.lastAttend}" else "")
+        val c = Dataset.counts(this)
+        tvAi.text = "수집: " + Dataset.CLASSES.joinToString("  ") { "${Dataset.NAMES[it]} ${c[it]}" } +
+            "\n모델: " + if (Classifier.has(this)) "✅ 불러옴" else "없음"
     }
 
     private fun accOn(): Boolean {
@@ -241,6 +311,15 @@ class MainActivity : Activity() {
         prefs.threshold = (etThr.text.toString().toFloatOrNull() ?: 0.78f).coerceIn(0.5f, 0.99f)
         prefs.battleTimeout = (etTimeout.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
         prefs.tapEmpty = cbEmpty.isChecked
+        prefs.collectData = cbCollect.isChecked
+        val t = etAttendTime.text.toString().trim().split(":", ".", " ").mapNotNull { it.toIntOrNull() }
+        if (t.isNotEmpty()) {
+            val h = t[0].coerceIn(0, 23)
+            val m = t.getOrElse(1) { 0 }.coerceIn(0, 59)
+            prefs.attendMinute = h * 60 + m
+        }
+        prefs.attendOn = cbAttend.isChecked
+        Attendance.schedule(this)
     }
 
     private fun start() {
@@ -266,6 +345,15 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_MODEL) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                val ok = try { Classifier.import(this, uri) } catch (e: Exception) { false }
+                toast(if (ok) "모델 불러옴! 매크로를 다시 시작하면 적용돼" else "이 파일은 모델로 못 읽었어 (.onnx 맞아?)")
+                refresh()
+            }
+            return
+        }
         if (requestCode != REQ_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
             toast("화면 녹화를 허용해야 쓸 수 있어"); return
@@ -332,5 +420,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_CAPTURE = 1001
+        private const val REQ_MODEL = 1002
     }
 }

@@ -65,6 +65,7 @@ class MacroService : Service() {
     private var panel: View? = null
     private var statusView: TextView? = null
     private var runView: TextView? = null
+    private var aiView: TextView? = null
     private var fullView: View? = null
     private val dp by lazy { resources.displayMetrics.density }
 
@@ -254,6 +255,14 @@ class MacroService : Service() {
             layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         root.addView(statusView)
+        aiView = TextView(this).apply {
+            text = if (Classifier.has(this@MacroService)) "🧠 대기" else ""
+            textSize = 9f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(129, 212, 250))
+            layoutParams = LinearLayout.LayoutParams(px(60), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        root.addView(aiView)
         wm.addView(root, lp)
         panel = root
     }
@@ -263,6 +272,7 @@ class MacroService : Service() {
     }
 
     private suspend fun status(s: String) = withContext(Dispatchers.Main) { statusView?.text = s }
+    private suspend fun aiStatus(s: String) = withContext(Dispatchers.Main) { aiView?.text = s }
 
     private fun closeFull() {
         fullView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -474,6 +484,29 @@ class MacroService : Service() {
         val timeout = prefs.battleTimeout * 1000L
         val tapEmpty = prefs.tapEmpty
 
+        // ── AI: 학습 데이터 자동 수집 + 화면 분류 표시 ──
+        val collect = prefs.collectData
+        val firstBattle = steps.indexOfFirst { it.battle }
+        fun labelOf(i: Int) = when {
+            i == 0 -> "stage_select"
+            firstBattle < 0 -> "other"
+            i < firstBattle -> "prebattle"
+            else -> "result"
+        }
+        fun keep(label: String) {
+            if (collect) Dataset.save(this@MacroService, label) { cap.smallBitmap() }
+        }
+        val ai = Classifier.load(this@MacroService)
+        var aiAt = 0L
+        suspend fun aiTick() {
+            if (ai == null) return
+            val t = SystemClock.uptimeMillis()
+            if (t < aiAt) return
+            aiAt = t + 1500
+            val r = ai.classify(cap) ?: return
+            aiStatus("🧠 ${Dataset.NAMES[r.label]}\n${(r.prob * 100).toInt()}%")
+        }
+
         var idx = 0
         var done = 0
         var lastAct = SystemClock.uptimeMillis()
@@ -510,6 +543,8 @@ class MacroService : Service() {
                         cap.grab()
                         next = order(idx + 1).firstOrNull { find(it) != null } ?: -1
                         if (next >= 0) break
+                        if (now - start > 3000) keep("battle")
+                        aiTick()
                         checkAt = now + 300
                     }
                     for (i in step.points.indices) {
@@ -530,6 +565,7 @@ class MacroService : Service() {
             }
 
             // ── 일반 단계 ──
+            aiTick()
             val now = SystemClock.uptimeMillis()
             var found = -1
             var hit: Matcher.Hit? = null
@@ -546,6 +582,7 @@ class MacroService : Service() {
                 if (found == 0 && repeat > 0 && done >= repeat) {
                     status("✅ ${done}회 끝"); return
                 }
+                keep(labelOf(found))
                 val s = steps[found]
                 tap(hit.x + s.dx, hit.y + s.dy)
                 if (found == 0) afterBattle = false

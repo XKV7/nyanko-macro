@@ -1,0 +1,6 @@
+# RTX 50 시리즈(5070 등)는 CUDA 12.8 빌드 필요:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 그다음:
+#   pip install -r requirements.txt
+pillow
+onnx
