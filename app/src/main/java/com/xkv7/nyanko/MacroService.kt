@@ -563,6 +563,7 @@ class MacroService : Service() {
         var done = 0
         var lastAct = SystemClock.uptimeMillis()
         var afterBattle = false
+        var battleEndAt = 0L
 
         suspend fun tap(x: Float, y: Float) {
             tapper.tap(x + Random.nextInt(-3, 4), y + Random.nextInt(-3, 4))
@@ -690,6 +691,7 @@ class MacroService : Service() {
                 val sec = ((SystemClock.uptimeMillis() - start) / 1000).toInt()
                 done++
                 afterBattle = true
+                battleEndAt = SystemClock.uptimeMillis()
                 lastAct = SystemClock.uptimeMillis()
                 pending = true
                 pendingSec = sec
@@ -731,6 +733,7 @@ class MacroService : Service() {
                 }
                 done++
                 afterBattle = true
+                battleEndAt = SystemClock.uptimeMillis()
                 lastAct = SystemClock.uptimeMillis()
                 status("${done}회 완료" + if (repeat > 0) "\n/ $repeat" else "")
                 idx = if (next >= 0) next else (idx + 1) % n
@@ -797,7 +800,8 @@ class MacroService : Service() {
                 delay(900)
                 continue
             }
-            if (afterBattle && tapEmpty && now - lastAct > 2500) {
+            // 🔒 전투 끝난 뒤 20초 안에서만 (기지·뽑기 화면에서 누르는 것 방지)
+            if (afterBattle && tapEmpty && now - lastAct > 2500 && now - battleEndAt < 20_000) {
                 tap(cap.width / 2f, cap.height / 2f)
                 lastAct = now
             }

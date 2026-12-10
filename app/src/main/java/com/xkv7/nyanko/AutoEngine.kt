@@ -117,6 +117,9 @@ class AutoEngine(
         var pending = false      // 결과 화면을 기다리는 중
         var pendingSec = 0
         var afterBattle = false
+        // 🔒 안전장치: 승리/패배 화면을 본 시각. 이 뒤 20초 안에서만 OK·가운데 탭 허용
+        var lastResultSeen = 0L
+        val SAFE_WINDOW = 20_000L
         var lastAct = SystemClock.uptimeMillis()
         var lastCenterTap = 0L
         var stageTries = 0
@@ -176,6 +179,7 @@ class AutoEngine(
             val win = isWin()
             val lose = !win && isLose()
             if (win || lose) {
+                lastResultSeen = now
                 keep("result")
                 resolve(if (win) "win" else "lose")
                 if (lose && prefs.stopOnLoseAuto && learner == null && !progress) {
@@ -188,14 +192,16 @@ class AutoEngine(
                 continue
             }
 
-            // ── OK 버튼만 있는 화면 ──
-            val ok = okButton()
-            if (ok != null) {
-                keep("result")
-                tap(ok.x, ok.y)
-                lastAct = now
-                delay(1000)
-                continue
+            // ── OK 버튼만 있는 화면 ── (🔒 승리/패배 직후의 결과창에서만. 뽑기 확인창 OK 방지)
+            if (now - lastResultSeen < SAFE_WINDOW) {
+                val ok = okButton()
+                if (ok != null) {
+                    keep("result")
+                    tap(ok.x, ok.y)
+                    lastAct = now
+                    delay(1000)
+                    continue
+                }
             }
 
             // ── 스테이지 선택 ──
@@ -273,13 +279,14 @@ class AutoEngine(
             }
 
             // ── 모르는 화면 ──
-            // 전투 직후의 팝업(재료 획득, 컨티뉴 불가 등)은 가운데 탭으로 넘김
-            if (afterBattle && now - lastCenterTap > 2000 && now - lastAct > 1500) {
+            // 🔒 승리/패배 직후 팝업(재료 획득, 컨티뉴 불가 등)만 가운데 탭으로 넘김.
+            //    그 외(기지·이벤트·뽑기 화면 등)에선 절대 아무것도 누르지 않음.
+            if (now - lastResultSeen < SAFE_WINDOW && now - lastCenterTap > 2000 && now - lastAct > 1500) {
                 tapCenter()
                 lastCenterTap = now
             }
-            if (now - lastAct > 60_000) {
-                status("1분간 아는 화면이\n안 나와서 정지"); return
+            if (now - lastAct > 30_000) {
+                status("모르는 화면이라\n멈췄어 (30초)"); return
             }
             delay(250)
         }
