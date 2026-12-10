@@ -12,6 +12,7 @@ import kotlin.random.Random
 
 /**
  * 녹화 없이 돌아가는 냥코 전용 자동 엔진.
+ * 고양이 기지 → 전투개시 → 챕터(전설의 시작) → 스테이지 선택까지도 알아서 들어감.
  * 앱에 내장된 기준 이미지(실제 스크린샷에서 잘라냄)로 화면을 알아보고 상황에 맞게 행동:
  *   스테이지 선택 → (진행 모드면 CLEAR! 확인) → 전투개시
  *   전투 → 전략(기본 or 학습 AI)대로 슬롯·일꾼·대포
@@ -39,6 +40,8 @@ class AutoEngine(
     private val tLevel = asset("battle_level.png")
     private val tCannon = asset("cannon_ok.png")
     private val tClear = asset("clear.png")
+    private val tBase = asset("base_start.png")
+    private val tChapter = asset("chapter_legend1.png")
 
     private fun rx(x: Int) = x * cap.width / 1920f
     private fun ry(y: Int) = y * cap.height / 1200f
@@ -119,6 +122,9 @@ class AutoEngine(
         var stageTries = 0
         var moveTries = 0
         var newClears = 0
+        var navUntil = 0L       // 기지에서 전투개시 누른 뒤 챕터 목록을 찾는 중
+        var swipes = 0
+        var lastSwipe = 0L
 
         fun score() = "승$wins 패$loses"
         suspend fun resolve(result: String) {
@@ -230,6 +236,39 @@ class AutoEngine(
                 tap(start.x, start.y)
                 lastAct = now
                 delay(2500)
+                continue
+            }
+
+            // ── 고양이 기지 → 전투개시 ── (같은 '전투개시' 글자라 위치로 기지/스테이지 선택 구분)
+            val base = seen(tBase, ref(215, 312, 575, 404), 0.8)
+            if (base != null) {
+                status("🏠 기지 → 전투개시")
+                tap(base.x, base.y)
+                lastAct = now
+                navUntil = now + 20_000
+                swipes = 0
+                delay(2000)
+                continue
+            }
+
+            // ── 챕터 목록 → 전설의 시작 ── (목록이 스크롤되니까 화면 전체에서 찾기)
+            val chapter = matcher.find(cap, tChapter, ref(215, 852, 575, 942), 0.8, cap.height / 1200.0, roiOnly = false)
+            if (chapter != null) {
+                status("📜 전설의 시작")
+                tap(chapter.x, chapter.y)
+                lastAct = now
+                navUntil = 0L
+                delay(2500)
+                continue
+            }
+            // 목록에 안 보이면 위아래로 넘겨가며 찾기
+            if (now < navUntil && now - lastSwipe > 1500 && swipes < 8) {
+                val down = swipes < 4
+                tapper.swipe(rx(400), ry(if (down) 900 else 400), rx(400), ry(if (down) 400 else 950))
+                swipes++
+                lastSwipe = now
+                lastAct = now
+                delay(900)
                 continue
             }
 

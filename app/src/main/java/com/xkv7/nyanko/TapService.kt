@@ -76,6 +76,26 @@ class TapService : AccessibilityService() {
         }
     } ?: false
 
+    /** 드래그(스크롤용) */
+    suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durMs: Long = 350): Boolean = withTimeoutOrNull(durMs + 800) {
+        suspendCancellableCoroutine<Boolean> { cont ->
+            val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, durMs))
+                .build()
+            val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(d: GestureDescription?) {
+                    if (cont.isActive) cont.resume(true)
+                }
+
+                override fun onCancelled(d: GestureDescription?) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }, null)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+    } ?: false
+
     companion object {
         @Volatile
         var instance: TapService? = null
