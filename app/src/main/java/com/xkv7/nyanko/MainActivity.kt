@@ -23,6 +23,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.opencv.android.OpenCVLoader
 
 class MainActivity : Activity() {
@@ -35,6 +40,11 @@ class MainActivity : Activity() {
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
     private lateinit var cbEmpty: CheckBox
+    private lateinit var tvUpdate: TextView
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var updateChecked = false
+    private var pendingUpdate: Updater.Release? = null
+    private var updating = false
     private val dp by lazy { resources.displayMetrics.density }
 
     private fun px(v: Int) = (v * dp).toInt()
@@ -57,6 +67,9 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.rgb(40, 40, 40))
         })
+
+        tvUpdate = small("버전 #${Updater.currentBuild(this)} · 업데이트 확인 중…").also { root.addView(it) }
+        tvUpdate.setOnClickListener { pendingUpdate?.let { runUpdate(it) } }
 
         // 시작 버튼 (맨 위에 크게)
         root.addView(Button(this).apply {
@@ -135,6 +148,59 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        val p = pendingUpdate
+        if (p != null && !updating && packageManager.canRequestPackageInstalls()) {
+            runUpdate(p)
+        } else if (!updateChecked) {
+            updateChecked = true
+            checkUpdate()
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun checkUpdate() {
+        scope.launch {
+            val cur = Updater.currentBuild(this@MainActivity)
+            val r = try {
+                Updater.check(this@MainActivity)
+            } catch (e: Exception) {
+                null
+            }
+            if (r == null) {
+                tvUpdate.text = "버전 #$cur · 최신 버전"
+            } else {
+                pendingUpdate = r
+                runUpdate(r)
+            }
+        }
+    }
+
+    private fun runUpdate(r: Updater.Release) {
+        if (updating) return
+        if (!packageManager.canRequestPackageInstalls()) {
+            tvUpdate.text = "🔔 새 버전 #${r.build} — 이 앱의 '설치 허용'을 켜고 돌아오면 자동으로 업데이트돼 (처음 한 번만)"
+            toast("'이 출처 허용'을 켜고 뒤로 가기")
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        updating = true
+        tvUpdate.text = "⬇ 새 버전 #${r.build} 받는 중…"
+        scope.launch {
+            try {
+                val apk = Updater.download(this@MainActivity, r.url) { pct ->
+                    tvUpdate.text = "⬇ 새 버전 #${r.build} 받는 중… $pct%"
+                }
+                tvUpdate.text = "📦 설치 중… (확인 창이 뜨면 '업데이트')"
+                Updater.install(this@MainActivity, apk)
+            } catch (e: Exception) {
+                tvUpdate.text = "업데이트 실패 (눌러서 다시 시도): ${e.message?.take(60)}"
+                updating = false
+            }
+        }
     }
 
     override fun onPause() {
