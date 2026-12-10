@@ -43,34 +43,60 @@ class AutoEngine(
     private val tBase = asset("base_start.png")
     private val tChapter = asset("chapter_legend1.png")
 
-    private fun rx(x: Int) = x * cap.width / 1920f
-    private fun ry(y: Int) = y * cap.height / 1200f
-    private fun ref(x0: Int, y0: Int, x1: Int, y1: Int) =
-        Rect(rx(x0).toInt(), ry(y0).toInt(), rx(x1).toInt(), ry(y1).toInt())
+    // ── 화면 비율 대응 ──
+    // 냥코는 높이에 맞춰 UI 크기를 정하고, 버튼을 왼쪽·오른쪽·가운데 기준으로 배치함.
+    // 긴 화면(폰)에선 게임 영역이 최대 약 1.946:1 이고 양옆은 나무 테두리.
+    // (태블릿 1920x1200 기준 좌표 → 폰 2316x1080 변환을 실제 스크린샷으로 확인함)
+    enum class A { L, C, R }
+
+    private val s get() = cap.height / 1200f
+    private val gameW get() = minOf(cap.width.toFloat(), cap.height * 1.946f)
+    private val gameL get() = (cap.width - gameW) / 2f
+    private val gameR get() = gameL + gameW
+
+    /** 기준 화면 x → 실제 x (a = 어느 쪽 기준 버튼인지) */
+    private fun ax(x: Int, a: A) = when (a) {
+        A.L -> gameL + x * s
+        A.R -> gameR - (1920 - x) * s
+        A.C -> cap.width / 2f + (x - 960) * s
+    }
+
+    private fun ay(y: Int) = y * s
+    private fun ref(x0: Int, y0: Int, x1: Int, y1: Int, a: A) =
+        Rect(ax(x0, a).toInt(), ay(y0).toInt(), ax(x1, a).toInt(), ay(y1).toInt())
 
     /** 기준 이미지가 원래 자리 근처에 보이는지 */
     private fun seen(f: File, r: Rect, thr: Double = 0.75) =
         matcher.find(cap, f, r, thr, cap.height / 1200.0, roiOnly = true)
 
-    private fun inBattle() = seen(tLevel, ref(6, 955, 132, 1008), 0.7) != null
-    private fun isWin() = seen(tWin, ref(905, 370, 1400, 548)) != null
-    private fun isLose() = seen(tLose, ref(690, 285, 1030, 452)) != null
-    private fun okButton() = seen(tOk, ref(860, 1072, 1060, 1158))
-    private fun startButton() = seen(tStart, ref(1440, 800, 1785, 885))
-    private fun centerCleared() = seen(tClear, ref(719, 116, 827, 149), 0.7) != null
-    private fun cannonOk() = seen(tCannon, ref(1678, 1108, 1912, 1172), 0.7) != null
+    private fun inBattle() = seen(tLevel, ref(6, 955, 132, 1008, A.L), 0.7) != null
+    private fun isWin() = seen(tWin, ref(905, 370, 1400, 548, A.C)) != null
+    private fun isLose() = seen(tLose, ref(690, 285, 1030, 452, A.C)) != null
+    private fun okButton() = seen(tOk, ref(860, 1072, 1060, 1158, A.C))
+    private fun startButton() = seen(tStart, ref(1440, 800, 1785, 885, A.R))
+    private fun centerCleared() = seen(tClear, ref(719, 116, 827, 149, A.C), 0.7) != null
+    private fun cannonOk() = seen(tCannon, ref(1678, 1108, 1912, 1172, A.R), 0.7) != null
+
+    /** 🚨 뽑기 화면 ("뽑기!!" 버튼 글자, 폰 스크린샷 기준이라 높이 1080 기준 배율) */
+    private val tGachaA = asset("gacha_a.png")
+    private val tGachaB = asset("gacha_b.png")
+    fun isGacha(): Boolean {
+        val sc = cap.height / 1080.0
+        val full = Rect(0, 0, cap.width, cap.height)
+        return matcher.find(cap, tGachaA, full, 0.8, sc) != null || matcher.find(cap, tGachaB, full, 0.8, sc) != null
+    }
 
     // ── 슬롯 준비 판정: 못 내는 슬롯은 약 0.61배로 어두워짐 → 최대 밝기의 0.8배 이상이면 준비 ──
     private val slotX = intArrayOf(461, 705, 949, 1192, 1436)
     private val slotY = intArrayOf(922, 1100)
     private val maxBright = FloatArray(11)
 
-    private fun brightness(x0: Int, y0: Int, x1: Int, y1: Int): Float {
+    private fun brightness(x0: Int, y0: Int, x1: Int, y1: Int, a: A): Float {
         val g = cap.gray
-        val s = cap.scale
+        val sc = cap.scale
         val r = org.opencv.core.Rect(
-            (rx(x0) * s).toInt(), (ry(y0) * s).toInt(),
-            ((rx(x1) - rx(x0)) * s).toInt().coerceAtLeast(1), ((ry(y1) - ry(y0)) * s).toInt().coerceAtLeast(1)
+            (ax(x0, a) * sc).toInt(), (ay(y0) * sc).toInt(),
+            ((ax(x1, a) - ax(x0, a)) * sc).toInt().coerceAtLeast(1), ((ay(y1) - ay(y0)) * sc).toInt().coerceAtLeast(1)
         )
         if (g.empty() || r.x + r.width > g.cols() || r.y + r.height > g.rows()) return 0f
         val sub = g.submat(r)
@@ -87,10 +113,10 @@ class AutoEngine(
     private fun slotReady(i: Int): Boolean {
         val c = slotX[i % 5]
         val y0 = if (i < 5) 853 else 1030
-        return ready(i, brightness(c - 93, y0, c + 93, y0 + 85))
+        return ready(i, brightness(c - 93, y0, c + 93, y0 + 85, A.C))
     }
 
-    private fun workerReady() = ready(10, brightness(0, 1010, 260, 1140))
+    private fun workerReady() = ready(10, brightness(0, 1010, 260, 1140, A.L))
 
     private suspend fun tap(x: Float, y: Float) {
         tapper.tap(x + Random.nextInt(-3, 4), y + Random.nextInt(-3, 4))
@@ -155,6 +181,10 @@ class AutoEngine(
         status("자동 시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) { delay(100); continue }
+            if (isGacha()) {
+                tapper.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                status("🚨 뽑기 화면 감지\n뒤로 가고 정지"); return
+            }
             aiTick()
             val now = SystemClock.uptimeMillis()
 
@@ -224,7 +254,7 @@ class AutoEngine(
                         if (moveTries > 4) {
                             status("🏁 다음 스테이지 없음\n(새로 ${newClears}개 깸)"); return
                         }
-                        if (moveTries <= 2) tap(rx(1425), ry(185)) else tap(rx(1780), ry(200))
+                        if (moveTries <= 2) tap(ax(1425, A.C), ay(185)) else tap(ax(1780, A.R), ay(200))
                         status("➡ 다음 스테이지\n(새로 ${newClears}개 깸)")
                         lastAct = now
                         delay(1500)
@@ -246,7 +276,7 @@ class AutoEngine(
             }
 
             // ── 고양이 기지 → 전투개시 ── (같은 '전투개시' 글자라 위치로 기지/스테이지 선택 구분)
-            val base = seen(tBase, ref(215, 312, 575, 404), 0.8)
+            val base = seen(tBase, ref(215, 312, 575, 404, A.L), 0.8)
             if (base != null) {
                 status("🏠 기지 → 전투개시")
                 tap(base.x, base.y)
@@ -258,7 +288,7 @@ class AutoEngine(
             }
 
             // ── 챕터 목록 → 전설의 시작 ── (목록이 스크롤되니까 화면 전체에서 찾기)
-            val chapter = matcher.find(cap, tChapter, ref(215, 852, 575, 942), 0.8, cap.height / 1200.0, roiOnly = false)
+            val chapter = matcher.find(cap, tChapter, ref(215, 852, 575, 942, A.L), 0.8, cap.height / 1200.0, roiOnly = false)
             if (chapter != null) {
                 status("📜 전설의 시작")
                 tap(chapter.x, chapter.y)
@@ -270,7 +300,7 @@ class AutoEngine(
             // 목록에 안 보이면 위아래로 넘겨가며 찾기
             if (now < navUntil && now - lastSwipe > 1500 && swipes < 8) {
                 val down = swipes < 4
-                tapper.swipe(rx(400), ry(if (down) 900 else 400), rx(400), ry(if (down) 400 else 950))
+                tapper.swipe(ax(400, A.L), ay(if (down) 900 else 400), ax(400, A.L), ay(if (down) 400 else 950))
                 swipes++
                 lastSwipe = now
                 lastAct = now
@@ -317,17 +347,17 @@ class AutoEngine(
                 if (!g.on[i] || tSec < g.start[i]) continue
                 if (now - lastT[i] < (g.gap[i] * 1000).toLong()) continue
                 if (!slotReady(i)) continue
-                tap(rx(slotX[i % 5]), ry(slotY[i / 5]))
+                tap(ax(slotX[i % 5], A.C), ay(slotY[i / 5]))
                 lastT[i] = now
             }
             if (workerUps < g.workerMax && now - lastW > 1500 && workerReady()) {
-                tap(rx(130), ry(1100)); workerUps++; lastW = now
+                tap(ax(130, A.L), ay(1100)); workerUps++; lastW = now
             }
             if (g.cannonDelay >= 0f) {
                 if (cannonOk()) {
                     if (okSince == 0L) okSince = now
                     if (now - okSince >= (g.cannonDelay * 1000).toLong()) {
-                        tap(rx(1790), ry(1110)); okSince = 0L
+                        tap(ax(1790, A.R), ay(1110)); okSince = 0L
                     }
                 } else okSince = 0L
             }

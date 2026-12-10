@@ -5,6 +5,13 @@ import android.content.Context
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("macro", Context.MODE_PRIVATE)
 
+    init {
+        // v14: 자동 모드가 기본으로 켜져 있던 문제 → 한 번 꺼서 녹화 재생이 기본이 되게
+        if (!sp.getBoolean("migr_auto_v14", false)) {
+            sp.edit().putBoolean("autoMode", false).putBoolean("migr_auto_v14", true).apply()
+        }
+    }
+
     var repeat: Int
         get() = sp.getInt("repeat", 0)
         set(v) = sp.edit().putInt("repeat", v).apply()
@@ -64,7 +71,7 @@ class Prefs(ctx: Context) {
 
     // ── 자동 모드 (녹화 없이) ──
     var autoMode: Boolean
-        get() = sp.getBoolean("autoMode", true)
+        get() = sp.getBoolean("autoMode", false)
         set(v) = sp.edit().putBoolean("autoMode", v).apply()
 
     var stopOnLoseAuto: Boolean

@@ -264,7 +264,7 @@ class MacroService : Service() {
         root.addView(icon("⚙") { openApp() })
         root.addView(icon("✕") { stopAll() })
         statusView = TextView(this).apply {
-            text = "준비됨"
+            text = if (prefs.autoMode) "준비됨\n✨자동" else "준비됨\n⏺녹화"
             textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -477,6 +477,7 @@ class MacroService : Service() {
             toast("⏺로 한 판 녹화부터 해줘 (또는 ⚙에서 자동 모드 켜기)"); return
         }
         runView?.text = "⏸"
+        scope.launch { status(if (auto) "✨ 자동 모드\n시작" else "⏺ 녹화 재생\n시작") }
         job = scope.launch(Dispatchers.Default) {
             val matcher = Matcher()
             try {
@@ -627,10 +628,27 @@ class MacroService : Service() {
             status("🧠 G${l.gen} $mark\n최근승률 ${(l.recentWinRate() * 100).toInt()}%")
         }
 
+        // 🚨 뽑기 화면 안전장치 (어떤 모드든 뽑기 화면이 보이면 뒤로 가고 정지)
+        val gachaFiles = listOf("gacha_a.png", "gacha_b.png").map { n ->
+            java.io.File(filesDir, "builtin_$n").also { f ->
+                if (!f.exists()) assets.open(n).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            }
+        }
+        var gachaAt = 0L
+
         status("시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) {
                 delay(100); continue
+            }
+            val gNow = SystemClock.uptimeMillis()
+            if (gNow >= gachaAt) {
+                gachaAt = gNow + 500
+                val full = Rect(0, 0, cap.width, cap.height)
+                if (gachaFiles.any { matcher.find(cap, it, full, 0.8, cap.height / 1080.0) != null }) {
+                    tapper.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                    status("🚨 뽑기 화면 감지\n뒤로 가고 정지"); return
+                }
             }
             val step = steps[idx]
 

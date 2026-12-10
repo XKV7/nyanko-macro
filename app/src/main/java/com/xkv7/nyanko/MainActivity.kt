@@ -216,7 +216,7 @@ class MainActivity : Activity() {
 
     private fun modeCard(ui: Ui): View {
         val c = ui.card("🎮", "모드", "켜고 끄면 다음 ▶부터 적용")
-        cbAuto = ui.switchRow(c, "✨ 자동 모드", "녹화 없이 냥코 화면을 알아서 인식 (끄면 녹화 모드)", prefs.autoMode)
+        cbAuto = ui.switchRow(c, "✨ 자동 모드 (냥코 전용)", "켜면: 녹화 없이 화면을 알아서 인식 · 끄면: ⏺로 녹화한 그대로 재생 (기본)", prefs.autoMode)
         cbProgress = ui.switchRow(c, "🚀 진행 모드", "CLEAR! 붙은 스테이지는 넘기고 다음 스테이지로", prefs.progressMode)
         cbLearn = ui.switchRow(c, "🧠 스스로 학습", "AI가 전투하며 전략을 판마다 개선", prefs.learnMode)
         cbLoseStop = ui.switchRow(c, "🛑 패배하면 정지", "자동 모드에서 진행·학습 모드가 아닐 때", prefs.stopOnLoseAuto)
