@@ -124,6 +124,32 @@ class AutoEngine(
 
     private suspend fun tapCenter() = tap(cap.width / 2f, cap.height / 2f)
 
+    // ── 🔒 통조림 개수 감시: 스테이지 선택·기지 화면 오른쪽 아래 숫자 영역이 처음과 달라지면 정지 ──
+    private var canBase: org.opencv.core.Mat? = null
+
+    /** true = 통조림 숫자가 바뀜 */
+    private fun catFoodChanged(): Boolean {
+        val g = cap.gray
+        val sc = cap.scale
+        val x0 = (ax(1745, A.R) * sc).toInt()
+        val y0 = (ay(1110) * sc).toInt()
+        val w = ((ax(1905, A.R) - ax(1745, A.R)) * sc).toInt()
+        val h = ((ay(1185) - ay(1110)) * sc).toInt()
+        if (g.empty() || w <= 4 || h <= 4 || x0 + w > g.cols() || y0 + h > g.rows()) return false
+        val roi = g.submat(org.opencv.core.Rect(x0, y0, w, h))
+        val cur = roi.clone()
+        roi.release()
+        val base = canBase
+        if (base == null || base.size() != cur.size()) {
+            canBase?.release(); canBase = cur; return false
+        }
+        val diff = org.opencv.core.Mat()
+        Core.absdiff(base, cur, diff)
+        val m = Core.mean(diff).`val`[0]
+        diff.release(); cur.release()
+        return m > 18.0
+    }
+
     private fun keep(label: String) {
         if (prefs.collectData) Dataset.save(ctx, label) { cap.smallBitmap() }
     }
@@ -178,9 +204,15 @@ class AutoEngine(
             aiStatus("🧠 ${Dataset.NAMES[r.label]}\n${(r.prob * 100).toInt()}%")
         }
 
+        val safety = Safety(tapper, ctx.packageName)
+        var lastWinSeen = 0L
+        var loseSince = 0L
+        var lastBack = 0L
+
         status("자동 시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) { delay(100); continue }
+            safety.check()?.let { reason -> status("🚨 $reason\n정지"); return }
             if (isGacha()) {
                 tapper.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
                 status("🚨 뽑기 화면 감지\n뒤로 가고 정지"); return
@@ -210,17 +242,30 @@ class AutoEngine(
             val lose = !win && isLose()
             if (win || lose) {
                 lastResultSeen = now
+                if (win) lastWinSeen = now
                 keep("result")
                 resolve(if (win) "win" else "lose")
                 if (lose && prefs.stopOnLoseAuto && learner == null && !progress) {
                     status("패배 → 정지\n${score()}"); return
                 }
                 val ok = okButton()
-                if (ok != null) tap(ok.x, ok.y) else tapCenter()
+                if (ok != null) {
+                    tap(ok.x, ok.y); loseSince = 0L
+                } else if (win) {
+                    tapCenter()          // 승리 화면 가운데 = '승리' 글자 (안전)
+                } else {
+                    // 🔒 패배 화면에선 가운데 탭 금지 (통조림 컨티뉴 '예' 방지) → 기다렸다가 뒤로 가기
+                    if (loseSince == 0L) loseSince = now
+                    if (now - loseSince > 8000 && now - lastBack > 5000) {
+                        tapper.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                        lastBack = now
+                    }
+                }
                 lastAct = now
                 delay(1200)
                 continue
             }
+            loseSince = 0L
 
             // ── OK 버튼만 있는 화면 ── (🔒 승리/패배 직후의 결과창에서만. 뽑기 확인창 OK 방지)
             if (now - lastResultSeen < SAFE_WINDOW) {
@@ -237,6 +282,7 @@ class AutoEngine(
             // ── 스테이지 선택 ──
             val start = startButton()
             if (start != null) {
+                if (catFoodChanged()) { status("🚨 통조림 개수가 바뀜\n안전을 위해 정지"); return }
                 keep("stage_select")
                 if (pending) {
                     // 결과 화면을 못 봤으면 진행 모드에선 CLEAR! 로 판정
@@ -278,6 +324,7 @@ class AutoEngine(
             // ── 고양이 기지 → 전투개시 ── (같은 '전투개시' 글자라 위치로 기지/스테이지 선택 구분)
             val base = seen(tBase, ref(215, 312, 575, 404, A.L), 0.8)
             if (base != null) {
+                if (catFoodChanged()) { status("🚨 통조림 개수가 바뀜\n안전을 위해 정지"); return }
                 status("🏠 기지 → 전투개시")
                 tap(base.x, base.y)
                 lastAct = now
@@ -309,9 +356,9 @@ class AutoEngine(
             }
 
             // ── 모르는 화면 ──
-            // 🔒 승리/패배 직후 팝업(재료 획득, 컨티뉴 불가 등)만 가운데 탭으로 넘김.
+            // 🔒 승리 직후 팝업(재료 획득 등)만 가운데 탭으로 넘김. 패배 뒤엔 누르지 않음.
             //    그 외(기지·이벤트·뽑기 화면 등)에선 절대 아무것도 누르지 않음.
-            if (now - lastResultSeen < SAFE_WINDOW && now - lastCenterTap > 2000 && now - lastAct > 1500) {
+            if (now - lastWinSeen < SAFE_WINDOW && now - lastCenterTap > 2000 && now - lastAct > 1500) {
                 tapCenter()
                 lastCenterTap = now
             }

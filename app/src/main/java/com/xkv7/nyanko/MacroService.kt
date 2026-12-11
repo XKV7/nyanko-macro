@@ -635,12 +635,14 @@ class MacroService : Service() {
             }
         }
         var gachaAt = 0L
+        val safety = Safety(tapper, packageName)
 
         status("시작!")
         while (currentCoroutineContext().isActive) {
             if (!cap.grab()) {
                 delay(100); continue
             }
+            safety.check()?.let { reason -> status("🚨 $reason\n정지"); return }
             val gNow = SystemClock.uptimeMillis()
             if (gNow >= gachaAt) {
                 gachaAt = gNow + 500
