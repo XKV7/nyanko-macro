@@ -80,7 +80,8 @@ data class Genome(
  * 최고 전략을 기억해두고, 매 전투마다 조금 바꾼 전략(후보)을 시험.
  * 후보가 최고 전략의 평균 점수보다 잘하면 교체. 최고 전략도 가끔 다시 시험해서 운으로 얻은 점수를 걸러냄.
  */
-class Learner(private val ctx: Context) {
+/** @param stageKey 스테이지별로 따로 학습 (빈 값이면 공용 기록) */
+class Learner(private val ctx: Context, val stageKey: String = "") {
 
     data class Entry(val gen: Int, val score: Float, val result: String, val sec: Int, val wasBest: Boolean)
 
@@ -103,7 +104,7 @@ class Learner(private val ctx: Context) {
         private set
     private var currentIsBest = true
 
-    private fun file() = File(ctx.filesDir, "learn.json")
+    private fun file() = File(ctx.filesDir, if (stageKey.isEmpty()) "learn.json" else "learn_${stageKey}.json")
 
     init {
         load()
@@ -149,6 +150,13 @@ class Learner(private val ctx: Context) {
         best = Genome(); bestAvg = 0f; bestN = 0; gen = 0; wins = 0; battles = 0
         history.clear()
         file().delete()
+    }
+
+    companion object {
+        /** 모든 스테이지 학습 기록 지우기 */
+        fun resetAll(ctx: Context) {
+            ctx.filesDir.listFiles()?.filter { it.name.startsWith("learn") && it.name.endsWith(".json") }?.forEach { it.delete() }
+        }
     }
 
     /** 최근 n판 승률 */

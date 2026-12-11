@@ -116,6 +116,7 @@ class MainActivity : Activity() {
         left.addView(permCard(ui), ui.lp(bottom = gap))
         left.addView(modeCard(ui), ui.lp(bottom = gap))
         left.addView(learnCard(ui), ui.lp(bottom = gap))
+        right.addView(dexCard(ui), ui.lp(bottom = gap))
         right.addView(settingsCard(ui), ui.lp(bottom = gap))
         right.addView(attendCard(ui), ui.lp(bottom = gap))
         right.addView(aiCard(ui), ui.lp(bottom = gap))
@@ -143,6 +144,10 @@ class MainActivity : Activity() {
     }
 
     private lateinit var ui: Ui
+    private lateinit var etSearch: EditText
+    private lateinit var dexResults: LinearLayout
+    private lateinit var dexDetail: LinearLayout
+    private var currentStage: NyankoDb.Stage? = null
     private lateinit var chipAcc: TextView
     private lateinit var chipOvl: TextView
     private lateinit var tvStatus: TextView
@@ -238,7 +243,7 @@ class MainActivity : Activity() {
         c.addView(tvLearn)
         val r = ui.row().apply { setPadding(0, ui.px(10), 0, 0) }
         r.addView(ui.button("학습 기록 초기화", color = Theme.RED) {
-            Learner(this).reset(); refresh(); toast("학습 기록을 지웠어")
+            Learner.resetAll(this); refresh(); toast("모든 스테이지 학습 기록을 지웠어")
         })
         c.addView(r)
         c.addView(ui.text(
@@ -314,6 +319,124 @@ class MainActivity : Activity() {
             12f, Theme.MUTED
         ), ui.lp(top = 8))
         return c
+    }
+
+    // ── 📖 스테이지 도감 & 덱 추천 ──
+    private fun dexCard(ui: Ui): View {
+        val c = ui.card("📖", "스테이지 도감 & 덱 추천", "적 속성을 보고 상성 좋은 캐릭터를 추천 (한국판 게임 데이터)")
+        val r = ui.row()
+        etSearch = EditText(this).apply {
+            hint = "스테이지 이름 (예: 멜랑꼴리)"
+            setSingleLine()
+            textSize = 15f
+            background = ui.round(Theme.SOFT, 10f)
+            setPadding(ui.px(12), ui.px(9), ui.px(12), ui.px(9))
+            setOnEditorActionListener { _, _, _ -> doSearch(); true }
+        }
+        r.addView(etSearch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        r.addView(ui.button("검색", filled = true) { doSearch() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.px(8) })
+        c.addView(r)
+        c.addView(ui.button("🎯 자동 모드가 최근 인식한 스테이지") {
+            withDb { NyankoDb.stageByKey(prefs.lastStageKey)?.let { showStage(it) } ?: toast("아직 인식한 스테이지가 없어. 자동 모드로 돌리면 기억해") }
+        }, ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, top = 8))
+        val sw = ui.switchRow(c, "♥ 보유 캐릭터 중에서만 추천", "추천 목록의 ♡를 눌러 가진 캐릭터를 표시해", prefs.ownedOnly)
+        sw.setOnCheckedChangeListener { _, b -> prefs.ownedOnly = b; currentStage?.let { showStage(it) } }
+        dexResults = ui.column()
+        dexDetail = ui.column()
+        c.addView(dexResults)
+        c.addView(dexDetail, ui.lp(top = 6))
+        return c
+    }
+
+    private fun withDb(block: () -> Unit) {
+        scope.launch {
+            try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) { NyankoDb.load(this@MainActivity) }
+                block()
+            } catch (e: Exception) {
+                toast("데이터를 못 읽었어: ${e.message}")
+            }
+        }
+    }
+
+    private fun doSearch() {
+        val q = etSearch.text.toString()
+        withDb {
+            dexResults.removeAllViews()
+            val list = NyankoDb.search(q)
+            if (list.isEmpty()) {
+                dexResults.addView(ui.text("찾는 스테이지가 없어", 13f, Theme.MUTED), ui.lp(top = 8))
+                return@withDb
+            }
+            list.forEach { st ->
+                dexResults.addView(ui.button("${st.name}  ·  ${typeName(st.type)}") { showStage(st) },
+                    ui.lp(top = 6))
+            }
+        }
+    }
+
+    private fun typeName(t: String) = when (t) {
+        "N" -> "레전드 스토리"; "NA" -> "신 레전드"; "ND" -> "레전드 0"; "S" -> "이벤트"; "C" -> "콜라보"
+        "A" -> "기간 한정"; "RS" -> "이벤트"; else -> "기타($t)"
+    }
+
+    private fun showStage(st: NyankoDb.Stage) {
+        currentStage = st
+        dexResults.removeAllViews()
+        dexDetail.removeAllViews()
+        val en = st.enemies.joinToString("\n") { e ->
+            val x = NyankoDb.enemies[e.id]
+            val tr = x?.traits?.joinToString("·") { NyankoDb.TRAIT_KO[it] ?: it } ?: ""
+            "${if (e.boss) "👑 " else "• "}${x?.name ?: "?"}  [$tr]" + if (e.mag != 100) "  ×${e.mag}%" else ""
+        }
+        dexDetail.addView(ui.infoBox("${st.name} (${typeName(st.type)})\n적 성 체력 ${st.castle}\n$en"))
+
+        val owned = prefs.owned
+        val adv = NyankoDb.recommend(st, if (prefs.ownedOnly) owned else null)
+        if (prefs.ownedOnly && owned.isEmpty()) {
+            dexDetail.addView(ui.text("보유 표시한 캐릭터가 없어. 스위치를 끄고 ♡를 눌러 표시해줘", 13f, Theme.MUTED), ui.lp(top = 8))
+            return
+        }
+        fun section(title: String, cats: List<NyankoDb.Cat>, why: (NyankoDb.Cat) -> String) {
+            if (cats.isEmpty()) return
+            dexDetail.addView(ui.text(title, 15f, Theme.TEXT, true), ui.lp(top = 12))
+            cats.forEach { cat -> dexDetail.addView(catRow(cat, why(cat), owned), ui.lp(top = 4)) }
+        }
+        section("🎯 상성 추천", adv.counters.map { it.cat }) { cat ->
+            val rec = adv.counters.first { it.cat == cat }
+            val t = rec.why.joinToString("·") { NyankoDb.TRAIT_KO[it] ?: it } + " 적에게"
+            val a = cat.best.abil.mapNotNull { NyankoDb.ABIL_KO[it] }.joinToString("·")
+            if (a.isEmpty()) t else "$t $a"
+        }
+        if (adv.counters.isEmpty()) dexDetail.addView(ui.text("🎯 속성 상성 캐릭터 없음 (무속성 위주 스테이지)", 13f, Theme.MUTED), ui.lp(top = 10))
+        section("🧱 벽 캐릭터", adv.walls) { "체력 ${it.best.hp}" }
+        section("⚔️ 범용 딜러", adv.dealers) { "공격력 ${it.best.atk} · 사거리 ${it.best.rng}" }
+    }
+
+    private fun catRow(cat: NyankoDb.Cat, why: String, owned: Set<Int>): View {
+        val r = ui.row().apply {
+            background = ui.round(Theme.CARD, 12f, Theme.CARD_STROKE)
+            setPadding(ui.px(12), ui.px(8), ui.px(8), ui.px(8))
+        }
+        val t = ui.column()
+        t.addView(ui.text("${cat.best.name}  ${cat.best.cost}원", 14f, Theme.TEXT, true))
+        t.addView(ui.text(why, 12f, Theme.MUTED))
+        r.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val heart = TextView(this).apply {
+            text = if (cat.id in owned) "♥" else "♡"
+            textSize = 22f
+            setTextColor(Theme.RED)
+            setPadding(ui.px(10), 0, ui.px(6), 0)
+            setOnClickListener {
+                val now = prefs.owned.toMutableSet()
+                if (!now.add(cat.id)) now.remove(cat.id)
+                prefs.owned = now
+                text = if (cat.id in now) "♥" else "♡"
+            }
+        }
+        r.addView(heart)
+        return r
     }
 
     private fun helpCard(ui: Ui): View {
@@ -440,7 +563,9 @@ class MainActivity : Activity() {
         val c = Dataset.counts(this)
         tvAi.text = "수집: " + Dataset.CLASSES.joinToString(" · ") { "${Dataset.NAMES[it]} ${c[it]}" } +
             "\n모델: " + if (Classifier.has(this)) "✅ 불러옴" else "없음"
-        tvLearn.text = Learner(this).summary()
+        val sk = prefs.lastStageKey
+        val stName = if (sk.isEmpty()) null else try { NyankoDb.load(this); NyankoDb.stageByKey(sk)?.name } catch (_: Exception) { null }
+        tvLearn.text = (if (stName != null) "📖 $stName\n" else "") + Learner(this, sk).summary()
         val (memN, memOk) = ScreenResolver.stats(this)
         tvResolve.text = if (memN == 0) "아직 배운 화면 없음 — 처음 보는 화면을 해결할 때마다 기억해"
         else "배운 화면 ${memN}개 · 통한 횟수 ${memOk}회 (다음엔 기억한 버튼을 먼저 누름)"

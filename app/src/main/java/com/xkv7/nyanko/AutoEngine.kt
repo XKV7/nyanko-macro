@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.opencv.core.Core
 import java.io.File
+import kotlin.coroutines.resume
 import kotlin.random.Random
 
 /**
@@ -128,6 +129,30 @@ class AutoEngine(
 
     private suspend fun tapCenter() = tap(cap.width / 2f, cap.height / 2f)
 
+    // ── 📖 스테이지 이름 읽기 (가운데 카드) → DB에서 적 구성 찾기 ──
+    private val reader by lazy {
+        com.google.mlkit.vision.text.TextRecognition.getClient(
+            com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions.Builder().build()
+        )
+    }
+
+    private suspend fun readStage(): NyankoDb.Stage? {
+        val bmp = cap.crop(ref(733, 125, 1187, 270, A.C)) ?: return null
+        val text = kotlinx.coroutines.withTimeoutOrNull(4000) {
+            kotlinx.coroutines.suspendCancellableCoroutine<String?> { c ->
+                reader.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
+                    .addOnSuccessListener { t -> if (c.isActive) c.resume(t.text) }
+                    .addOnFailureListener { if (c.isActive) c.resume(null) }
+            }
+        }
+        bmp.recycle()
+        text ?: return null
+        try { NyankoDb.load(ctx) } catch (_: Exception) { return null }
+        // 줄마다 시도 (카드에 '통솔력' 같은 다른 글자가 섞일 수 있음)
+        return text.lines().map { it.trim() }.filter { it.length >= 2 }
+            .firstNotNullOfOrNull { NyankoDb.findStage(it) } ?: NyankoDb.findStage(text)
+    }
+
     private fun keep(label: String) {
         if (prefs.collectData) Dataset.save(ctx, label) { cap.smallBitmap() }
     }
@@ -138,6 +163,7 @@ class AutoEngine(
             runInner(resolver)
         } finally {
             resolver?.close()
+            try { reader.close() } catch (_: Exception) {}
         }
     }
 
@@ -146,7 +172,10 @@ class AutoEngine(
         val timeoutMs = prefs.battleTimeout * 1000L
         val progress = prefs.progressMode
         val maxTries = prefs.maxTries.coerceAtLeast(1)
-        val learner = if (prefs.learnMode) Learner(ctx) else null
+        // 스테이지를 인식하면 그 스테이지 전용 학습 기록으로 바꿈
+        var learner: Learner? = if (prefs.learnMode) Learner(ctx) else null
+        var stageKey = ""
+        var stageReadAt = 0L
         val ai = Classifier.load(ctx)
         var aiAt = 0L
 
@@ -218,10 +247,11 @@ class AutoEngine(
             // ── 전투 ──
             if (inBattle()) {
                 known()
-                val g = learner?.next() ?: Genome()
+                val ln = learner
+                val g = ln?.next() ?: Genome()
                 battles++
                 status(
-                    if (learner != null) "🧠 G${learner.gen + 1} 전투\n최근승률 ${(learner.recentWinRate() * 100).toInt()}%"
+                    if (ln != null) "🧠 G${ln.gen + 1} 전투\n최근승률 ${(ln.recentWinRate() * 100).toInt()}%"
                     else "⚔ ${battles}판째\n${score()}"
                 )
                 val sec = battle(g, timeoutMs)
@@ -301,7 +331,6 @@ class AutoEngine(
                     if (centerCleared()) {
                         if (stageTries > 0) {
                             newClears++
-                            learner?.newStage()
                         }
                         stageTries = 0
                         moveTries++
@@ -319,6 +348,20 @@ class AutoEngine(
                         status("❌ ${maxTries}번 실패\n여기서 막힘"); return
                     }
                     stageTries++
+                }
+                // 📖 스테이지 이름 읽기 (도착할 때마다 한 번)
+                if (now - stageReadAt > 4000) {
+                    stageReadAt = now
+                    val st = readStage()
+                    if (st != null) {
+                        prefs.lastStageKey = st.key
+                        if (st.key != stageKey) {
+                            stageKey = st.key
+                            if (prefs.learnMode) learner = Learner(ctx, st.key)
+                        }
+                        status("📖 ${st.name}\n" + NyankoDb.summary(st).take(40))
+                        delay(800)
+                    }
                 }
                 if (repeat > 0 && battles >= repeat) {
                     status("✅ ${battles}판 끝\n${score()}"); return

@@ -82,4 +82,19 @@ class Prefs(ctx: Context) {
     var resolveUnknown: Boolean
         get() = sp.getBoolean("resolveUnknown", true)
         set(v) = sp.edit().putBoolean("resolveUnknown", v).apply()
+
+    // ── 스테이지 인식·덱 추천 ──
+    /** 자동 모드가 마지막으로 읽은 스테이지 (NyankoDb.Stage.key) */
+    var lastStageKey: String
+        get() = sp.getString("lastStageKey", "") ?: ""
+        set(v) = sp.edit().putString("lastStageKey", v).apply()
+
+    /** ♥ 보유 캐릭터 id */
+    var owned: Set<Int>
+        get() = (sp.getStringSet("owned", emptySet()) ?: emptySet()).mapNotNull { it.toIntOrNull() }.toSet()
+        set(v) = sp.edit().putStringSet("owned", v.map { it.toString() }.toSet()).apply()
+
+    var ownedOnly: Boolean
+        get() = sp.getBoolean("ownedOnly", false)
+        set(v) = sp.edit().putBoolean("ownedOnly", v).apply()
 }
