@@ -133,6 +133,15 @@ class AutoEngine(
     }
 
     suspend fun run() {
+        val resolver = if (prefs.resolveUnknown) ScreenResolver(ctx, cap, tapper) else null
+        try {
+            runInner(resolver)
+        } finally {
+            resolver?.close()
+        }
+    }
+
+    private suspend fun runInner(resolver: ScreenResolver?) {
         val repeat = prefs.repeat
         val timeoutMs = prefs.battleTimeout * 1000L
         val progress = prefs.progressMode
@@ -182,6 +191,15 @@ class AutoEngine(
         }
 
         val safety = Safety(tapper, ctx.packageName)
+        // 🔎 처음 보는 화면 해결 상태
+        var pendingAct: ScreenResolver.Action? = null
+        var unknownTries = 0
+        var resolveAt = 0L
+        fun known() {   // 아는 화면에 도착 = 직전에 누른 버튼이 통했음
+            pendingAct?.let { resolver?.feedback(it, true) }
+            pendingAct = null
+            unknownTries = 0
+        }
         var lastWinSeen = 0L
         var loseSince = 0L
         var lastBack = 0L
@@ -199,6 +217,7 @@ class AutoEngine(
 
             // ── 전투 ──
             if (inBattle()) {
+                known()
                 val g = learner?.next() ?: Genome()
                 battles++
                 status(
@@ -218,6 +237,7 @@ class AutoEngine(
             val win = isWin()
             val lose = !win && isLose()
             if (win || lose) {
+                known()
                 lastResultSeen = now
                 if (win) lastWinSeen = now
                 keep("result")
@@ -251,6 +271,7 @@ class AutoEngine(
             if (now - lastResultSeen < SAFE_WINDOW) {
                 val map = mapButton()
                 if (map != null) {
+                    known()
                     tap(map.x, map.y)
                     lastAct = now
                     delay(1200)
@@ -269,6 +290,7 @@ class AutoEngine(
             // ── 스테이지 선택 ──
             val start = startButton()
             if (start != null) {
+                known()
                 keep("stage_select")
                 if (pending) {
                     // 결과 화면을 못 봤으면 진행 모드에선 CLEAR! 로 판정
@@ -310,6 +332,7 @@ class AutoEngine(
             // ── 고양이 기지 → 전투개시 ── (같은 '전투개시' 글자라 위치로 기지/스테이지 선택 구분)
             val base = seen(tBase, ref(215, 312, 575, 404, A.L), 0.8)
             if (base != null) {
+                known()
                 status("🏠 기지 → 전투개시")
                 tap(base.x, base.y)
                 lastAct = now
@@ -322,6 +345,7 @@ class AutoEngine(
             // ── 챕터 목록 → 전설의 시작 ── (목록이 스크롤되니까 화면 전체에서 찾기)
             val chapter = matcher.find(cap, tChapter, ref(215, 852, 575, 942, A.L), 0.8, cap.height / 1200.0, roiOnly = false)
             if (chapter != null) {
+                known()
                 status("📜 전설의 시작")
                 tap(chapter.x, chapter.y)
                 lastAct = now
@@ -342,7 +366,32 @@ class AutoEngine(
 
             // ── 모르는 화면 ──
             // 🔒 화이트리스트 원칙: 확실히 아는 화면(기준 이미지로 확인된 화면)에서만 누름.
-            //    모르는 화면에선 아무것도 누르지 않고 기다림 → 상점·뽑기·아이템 같은 재화 쓰는 곳에 들어갈 일이 없음.
+            //    모르는 화면은 글자를 읽어서 '확인·닫기·다음'류만 누름 (위험 단어가 보이면 '취소·아니오'류만).
+            if (resolver != null && now - lastAct > 2500 && now >= resolveAt && now >= navUntil) {
+                resolveAt = now + 3000
+                val prev = pendingAct
+                val th = resolver.thumb()
+                if (prev != null && th != null && resolver.similarity(prev.thumb, th) > 0.93f) {
+                    resolver.feedback(prev, false)   // 눌렀는데 화면이 그대로 → 실패로 기억
+                }
+                pendingAct = null
+                if (unknownTries < 6) {
+                    val act = resolver.resolve()
+                    if (act != null) {
+                        unknownTries++
+                        pendingAct = act
+                        keep("other")
+                        status("🔎 '${act.label}' 누름" + when {
+                            act.fromMemory -> "\n(기억한 방법)"
+                            act.danger -> "\n(위험 화면→취소)"
+                            else -> "\n(처음 보는 화면)"
+                        })
+                        lastAct = now
+                        delay(1500)
+                        continue
+                    }
+                }
+            }
             if (now - lastAct > 30_000) {
                 status("모르는 화면이라\n멈췄어 (30초)"); return
             }

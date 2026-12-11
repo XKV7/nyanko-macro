@@ -77,4 +77,9 @@ class Prefs(ctx: Context) {
     var stopOnLoseAuto: Boolean
         get() = sp.getBoolean("stopOnLoseAuto", false)
         set(v) = sp.edit().putBoolean("stopOnLoseAuto", v).apply()
+
+    /** 처음 보는 화면을 글자 인식으로 스스로 해결 (자동 모드) */
+    var resolveUnknown: Boolean
+        get() = sp.getBoolean("resolveUnknown", true)
+        set(v) = sp.edit().putBoolean("resolveUnknown", v).apply()
 }

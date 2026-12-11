@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private lateinit var etThr: EditText
     private lateinit var etTimeout: EditText
     private lateinit var cbEmpty: CompoundButton
+    private lateinit var cbResolve: CompoundButton
+    private lateinit var tvResolve: TextView
     private lateinit var cbAuto: CompoundButton
     private lateinit var cbLoseStop: CompoundButton
     private lateinit var cbProgress: CompoundButton
@@ -219,6 +221,12 @@ class MainActivity : Activity() {
         cbAuto = ui.switchRow(c, "✨ 자동 모드 (냥코 전용)", "켜면: 녹화 없이 화면을 알아서 인식 · 끄면: ⏺로 녹화한 그대로 재생 (기본)", prefs.autoMode)
         cbProgress = ui.switchRow(c, "🚀 진행 모드", "CLEAR! 붙은 스테이지는 넘기고 다음 스테이지로", prefs.progressMode)
         cbLearn = ui.switchRow(c, "🧠 스스로 학습", "AI가 전투하며 전략을 판마다 개선", prefs.learnMode)
+        cbResolve = ui.switchRow(c, "🔎 처음 보는 화면 스스로 해결", "글자를 읽어서 확인·닫기·다음만 누름 (뽑기·구매·통조림 같은 말이 보이면 취소·아니오만)", prefs.resolveUnknown)
+        tvResolve = ui.infoBox("", Theme.BLUE_SOFT)
+        c.addView(tvResolve, ui.lp(top = 2, bottom = 6))
+        c.addView(ui.button("배운 화면 지우기", color = Theme.RED) {
+            ScreenResolver.reset(this); refresh(); toast("배운 화면을 지웠어")
+        }, ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, bottom = 6))
         cbLoseStop = ui.switchRow(c, "🛑 패배하면 정지", "자동 모드에서 진행·학습 모드가 아닐 때", prefs.stopOnLoseAuto)
         cbEmpty = ui.switchRow(c, "👆 막히면 가운데 탭 (녹화 모드)", "결과창에서 버튼을 못 찾을 때 전투 후 20초 안에서만. 자동 모드는 모르는 화면을 절대 안 누름", prefs.tapEmpty)
         return c
@@ -433,6 +441,9 @@ class MainActivity : Activity() {
         tvAi.text = "수집: " + Dataset.CLASSES.joinToString(" · ") { "${Dataset.NAMES[it]} ${c[it]}" } +
             "\n모델: " + if (Classifier.has(this)) "✅ 불러옴" else "없음"
         tvLearn.text = Learner(this).summary()
+        val (memN, memOk) = ScreenResolver.stats(this)
+        tvResolve.text = if (memN == 0) "아직 배운 화면 없음 — 처음 보는 화면을 해결할 때마다 기억해"
+        else "배운 화면 ${memN}개 · 통한 횟수 ${memOk}회 (다음엔 기억한 버튼을 먼저 누름)"
     }
 
     private fun accOn(): Boolean {
@@ -450,6 +461,7 @@ class MainActivity : Activity() {
         prefs.tapEmpty = cbEmpty.isChecked
         prefs.progressMode = cbProgress.isChecked
         prefs.autoMode = cbAuto.isChecked
+        prefs.resolveUnknown = cbResolve.isChecked
         prefs.stopOnLoseAuto = cbLoseStop.isChecked
         prefs.learnMode = cbLearn.isChecked
         prefs.maxTries = (etTries.text.toString().toIntOrNull() ?: 3).coerceIn(1, 99)
