@@ -124,32 +124,6 @@ class AutoEngine(
 
     private suspend fun tapCenter() = tap(cap.width / 2f, cap.height / 2f)
 
-    // ── 🔒 통조림 개수 감시: 스테이지 선택·기지 화면 오른쪽 아래 숫자 영역이 처음과 달라지면 정지 ──
-    private var canBase: org.opencv.core.Mat? = null
-
-    /** true = 통조림 숫자가 바뀜 */
-    private fun catFoodChanged(): Boolean {
-        val g = cap.gray
-        val sc = cap.scale
-        val x0 = (ax(1745, A.R) * sc).toInt()
-        val y0 = (ay(1110) * sc).toInt()
-        val w = ((ax(1905, A.R) - ax(1745, A.R)) * sc).toInt()
-        val h = ((ay(1185) - ay(1110)) * sc).toInt()
-        if (g.empty() || w <= 4 || h <= 4 || x0 + w > g.cols() || y0 + h > g.rows()) return false
-        val roi = g.submat(org.opencv.core.Rect(x0, y0, w, h))
-        val cur = roi.clone()
-        roi.release()
-        val base = canBase
-        if (base == null || base.size() != cur.size()) {
-            canBase?.release(); canBase = cur; return false
-        }
-        val diff = org.opencv.core.Mat()
-        Core.absdiff(base, cur, diff)
-        val m = Core.mean(diff).`val`[0]
-        diff.release(); cur.release()
-        return m > 18.0
-    }
-
     private fun keep(label: String) {
         if (prefs.collectData) Dataset.save(ctx, label) { cap.smallBitmap() }
     }
@@ -173,7 +147,6 @@ class AutoEngine(
         var lastResultSeen = 0L
         val SAFE_WINDOW = 20_000L
         var lastAct = SystemClock.uptimeMillis()
-        var lastCenterTap = 0L
         var stageTries = 0
         var moveTries = 0
         var newClears = 0
@@ -252,7 +225,7 @@ class AutoEngine(
                 if (ok != null) {
                     tap(ok.x, ok.y); loseSince = 0L
                 } else if (win) {
-                    tapCenter()          // 승리 화면 가운데 = '승리' 글자 (안전)
+                    tapCenter()          // '승리' 글자가 보이는 동안만 (보상 팝업도 승리 화면 위에 뜸)
                 } else {
                     // 🔒 패배 화면에선 가운데 탭 금지 (통조림 컨티뉴 '예' 방지) → 기다렸다가 뒤로 가기
                     if (loseSince == 0L) loseSince = now
@@ -282,7 +255,6 @@ class AutoEngine(
             // ── 스테이지 선택 ──
             val start = startButton()
             if (start != null) {
-                if (catFoodChanged()) { status("🚨 통조림 개수가 바뀜\n안전을 위해 정지"); return }
                 keep("stage_select")
                 if (pending) {
                     // 결과 화면을 못 봤으면 진행 모드에선 CLEAR! 로 판정
@@ -324,7 +296,6 @@ class AutoEngine(
             // ── 고양이 기지 → 전투개시 ── (같은 '전투개시' 글자라 위치로 기지/스테이지 선택 구분)
             val base = seen(tBase, ref(215, 312, 575, 404, A.L), 0.8)
             if (base != null) {
-                if (catFoodChanged()) { status("🚨 통조림 개수가 바뀜\n안전을 위해 정지"); return }
                 status("🏠 기지 → 전투개시")
                 tap(base.x, base.y)
                 lastAct = now
@@ -356,12 +327,8 @@ class AutoEngine(
             }
 
             // ── 모르는 화면 ──
-            // 🔒 승리 직후 팝업(재료 획득 등)만 가운데 탭으로 넘김. 패배 뒤엔 누르지 않음.
-            //    그 외(기지·이벤트·뽑기 화면 등)에선 절대 아무것도 누르지 않음.
-            if (now - lastWinSeen < SAFE_WINDOW && now - lastCenterTap > 2000 && now - lastAct > 1500) {
-                tapCenter()
-                lastCenterTap = now
-            }
+            // 🔒 화이트리스트 원칙: 확실히 아는 화면(기준 이미지로 확인된 화면)에서만 누름.
+            //    모르는 화면에선 아무것도 누르지 않고 기다림 → 상점·뽑기·아이템 같은 재화 쓰는 곳에 들어갈 일이 없음.
             if (now - lastAct > 30_000) {
                 status("모르는 화면이라\n멈췄어 (30초)"); return
             }

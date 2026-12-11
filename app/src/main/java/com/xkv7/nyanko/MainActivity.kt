@@ -220,7 +220,7 @@ class MainActivity : Activity() {
         cbProgress = ui.switchRow(c, "🚀 진행 모드", "CLEAR! 붙은 스테이지는 넘기고 다음 스테이지로", prefs.progressMode)
         cbLearn = ui.switchRow(c, "🧠 스스로 학습", "AI가 전투하며 전략을 판마다 개선", prefs.learnMode)
         cbLoseStop = ui.switchRow(c, "🛑 패배하면 정지", "자동 모드에서 진행·학습 모드가 아닐 때", prefs.stopOnLoseAuto)
-        cbEmpty = ui.switchRow(c, "👆 막히면 가운데 탭", "결과창·팝업에서 버튼을 못 찾을 때", prefs.tapEmpty)
+        cbEmpty = ui.switchRow(c, "👆 막히면 가운데 탭 (녹화 모드)", "결과창에서 버튼을 못 찾을 때 전투 후 20초 안에서만. 자동 모드는 모르는 화면을 절대 안 누름", prefs.tapEmpty)
         return c
     }
 

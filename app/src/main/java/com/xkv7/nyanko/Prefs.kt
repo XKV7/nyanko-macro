@@ -30,7 +30,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putInt("battleTimeout", v).apply()
 
     var tapEmpty: Boolean
-        get() = sp.getBoolean("tapEmpty", true)
+        get() = sp.getBoolean("tapEmpty", false)
         set(v) = sp.edit().putBoolean("tapEmpty", v).apply()
 
     // ── 출석 ──
