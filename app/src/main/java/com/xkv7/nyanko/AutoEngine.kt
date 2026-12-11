@@ -73,6 +73,10 @@ class AutoEngine(
     private fun isWin() = seen(tWin, ref(905, 370, 1400, 548, A.C)) != null
     private fun isLose() = seen(tLose, ref(690, 285, 1030, 452, A.C)) != null
     private fun okButton() = seen(tOk, ref(860, 1072, 1060, 1158, A.C))
+
+    /** 승리·패배 화면 오른쪽 위 지도 버튼 → 누르면 바로 스테이지 선택으로 (OK·보상 팝업 건너뜀) */
+    private val tMap = asset("map_btn.png")
+    private fun mapButton() = seen(tMap, ref(1772, 22, 1898, 150, A.R))
     private fun startButton() = seen(tStart, ref(1440, 800, 1785, 885, A.R))
     private fun centerCleared() = seen(tClear, ref(719, 116, 827, 149, A.C), 0.7) != null
     private fun cannonOk() = seen(tCannon, ref(1678, 1108, 1912, 1172, A.R), 0.7) != null
@@ -221,8 +225,11 @@ class AutoEngine(
                 if (lose && prefs.stopOnLoseAuto && learner == null && !progress) {
                     status("패배 → 정지\n${score()}"); return
                 }
-                val ok = okButton()
-                if (ok != null) {
+                val map = mapButton()
+                val ok = if (map == null) okButton() else null
+                if (map != null) {
+                    tap(map.x, map.y); loseSince = 0L   // 지도 버튼 = 바로 스테이지 선택
+                } else if (ok != null) {
                     tap(ok.x, ok.y); loseSince = 0L
                 } else if (win) {
                     tapCenter()          // '승리' 글자가 보이는 동안만 (보상 팝업도 승리 화면 위에 뜸)
@@ -242,6 +249,13 @@ class AutoEngine(
 
             // ── OK 버튼만 있는 화면 ── (🔒 승리/패배 직후의 결과창에서만. 뽑기 확인창 OK 방지)
             if (now - lastResultSeen < SAFE_WINDOW) {
+                val map = mapButton()
+                if (map != null) {
+                    tap(map.x, map.y)
+                    lastAct = now
+                    delay(1200)
+                    continue
+                }
                 val ok = okButton()
                 if (ok != null) {
                     keep("result")
